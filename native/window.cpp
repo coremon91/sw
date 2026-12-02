@@ -51,7 +51,7 @@ void Monitor::paintEvent(QPaintEvent*) {
 }
 Window::Window(int receiver) {
     setWindowTitle("SW 0.7.4 CUDA / CG / Free Routing — Software Video Switcher");resize(1480,940);
-    setStyleSheet(R"(QMainWindow,QWidget{background:#111820;color:#dce3ec;font-family:'Segoe UI';font-size:12px;}QGroupBox{border:1px solid #303e4e;border-radius:6px;margin-top:18px;padding:10px;}QGroupBox::title{subcontrol-origin:margin;left:10px;color:#8fa3b9;}QPushButton{background:#263444;border:1px solid #3d5064;padding:9px 14px;border-radius:4px;font-weight:600;}QPushButton:hover{background:#354960;}QPushButton:disabled{color:#627084;background:#1a242f;}QComboBox,QSpinBox,QDoubleSpinBox{background:#1b2835;border:1px solid #3d5064;border-radius:3px;padding:5px;}QLabel#headline{font-size:23px;font-weight:700;}QCheckBox{spacing:8px;}QScrollArea{border:0;})");
+    setStyleSheet(R"(QMainWindow,QWidget{background:#111820;color:#dce3ec;font-family:'Segoe UI';font-size:12px;}QGroupBox{border:1px solid #303e4e;border-radius:6px;margin-top:18px;padding:10px;}QGroupBox::title{subcontrol-origin:margin;left:10px;color:#8fa3b9;}QPushButton{background:#263444;border:1px solid #3d5064;padding:9px 14px;border-radius:4px;font-weight:600;}QPushButton:hover{background:#354960;}QPushButton:disabled{color:#627084;background:#1a242f;}QComboBox,QSpinBox,QDoubleSpinBox{background:#1b2835;border:1px solid #3d5064;border-radius:3px;padding:5px;}QLabel#headline{font-size:23px;font-weight:700;}QCheckBox{spacing:8px;}QCheckBox::indicator{width:15px;height:15px;border:1px solid #6b8098;border-radius:3px;background:#1b2835;}QCheckBox::indicator:checked{background:#35947d;border-color:#4ed2a0;}QCheckBox::indicator:disabled{border-color:#3d5064;}QScrollArea{border:0;}QTabWidget::pane{border:1px solid #303e4e;border-radius:4px;top:-1px;}QTabBar::tab{background:#17212b;color:#8fa3b9;border:1px solid #303e4e;padding:7px 16px;margin-right:2px;border-top-left-radius:4px;border-top-right-radius:4px;}QTabBar::tab:selected{background:#263444;color:#ffffff;border-bottom-color:#263444;border-top:2px solid #4ed2a0;}QTabBar::tab:hover{color:#dce3ec;}QLabel#sessionBadge{border-radius:4px;padding:6px 12px;font-weight:700;})");
     tabs_=new QTabWidget;setCentralWidget(tabs_);
     auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);tabs_->addTab(scroll,"스위처");
     playerPage_=new QWidget;auto* playerTabLayout=new QVBoxLayout(playerPage_);playerTabLayout->setContentsMargins(12,8,12,8);tabs_->addTab(playerPage_,"플레이어");
@@ -59,9 +59,14 @@ Window::Window(int receiver) {
     auto* playerStack=new QStackedWidget;playerTabLayout->addWidget(playerStack,1);portablePlayer_=new PortablePlayer;playerStack->addWidget(portablePlayer_);
     auto* internalPage=new QWidget;auto* playerPageLayout=new QVBoxLayout(internalPage);playerPageLayout->setContentsMargins(8,8,8,8);playerStack->addWidget(internalPage);
     connect(playerMode_,qOverload<int>(&QComboBox::currentIndexChanged),playerStack,&QStackedWidget::setCurrentIndex);
-    auto* root=new QWidget;scroll->setWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(20,14,20,14);layout->setSpacing(12);
-    auto* header=new QHBoxLayout;auto* title=new QLabel("SW   /   VIDEO SWITCHER");title->setObjectName("headline");header->addWidget(title);header->addStretch();
-    auto* version=new QLabel("C++ · GPU 합성  |  개발 버전 0.7.4 · D3D11 합성 / CUDA 전송 · 입출력 선택");version->setStyleSheet("color:#8fa3b9;");header->addWidget(version);layout->addLayout(header);
+    auto* root=new QWidget;scroll->setWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(16,10,16,10);layout->setSpacing(8);
+    auto* header=new QHBoxLayout;header->setSpacing(8);auto* title=new QLabel("SW   /   VIDEO SWITCHER");title->setObjectName("headline");header->addWidget(title);header->addSpacing(12);
+    // Session state and start/stop stay on the operator screen; detailed routing remains in Settings.
+    sessionBadge_=new QLabel("● 정지");sessionBadge_->setObjectName("sessionBadge");header->addWidget(sessionBadge_);header->addStretch();
+    auto* version=new QLabel("개발 버전 0.7.4 · D3D11 / CUDA");version->setStyleSheet("color:#6f8297;font-size:11px;");header->addWidget(version);header->addSpacing(8);
+    quickStart_=new QPushButton("▶ 세션 시작");quickStart_->setStyleSheet("QPushButton{background:#216455;border-color:#35947d;}QPushButton:disabled{color:#627084;background:#1a242f;border-color:#3d5064;}");quickStart_->setToolTip("설정 → 입출력 라우팅에 지정된 입출력으로 세션을 시작합니다.");
+    quickStop_=new QPushButton("■ 정지");quickStop_->setToolTip("세션을 정지합니다. SDI 송출 중에는 확인 창이 표시됩니다.");
+    header->addWidget(quickStart_);header->addWidget(quickStop_);layout->addLayout(header);
     auto* monitorRateRow=new QHBoxLayout;
     monitorRateRow->addWidget(new QLabel("미리보기 갱신"));
     auto* monitorRate=new QComboBox;monitorRate_=monitorRate;
@@ -110,33 +115,48 @@ Window::Window(int receiver) {
     };
     connect(findNext,&QPushButton::clicked,this,searchGuide);connect(guideSearch,&QLineEdit::returnPressed,this,searchGuide);
     connect(guideTop,&QPushButton::clicked,this,[guide]{guide->moveCursor(QTextCursor::Start);});
-    auto* top=new QHBoxLayout;
+    // Operator view: monitors on the left and a fixed live-control column on the
+    // right, so CUT/AUTO/CG stay visible without scrolling (TD roadmap item 7).
+    auto* body=new QHBoxLayout;body->setSpacing(12);layout->addLayout(body,1);
+    auto* monitorColumn=new QVBoxLayout;monitorColumn->setSpacing(8);body->addLayout(monitorColumn,1);
+    auto* top=new QHBoxLayout;top->setSpacing(8);
     monitors_[5]=new Monitor("PREVIEW");monitors_[4]=new Monitor("PROGRAM");
-    monitors_[5]->setMinimumHeight(235);monitors_[4]->setMinimumHeight(235);top->addWidget(monitors_[5]);top->addWidget(monitors_[4]);layout->addLayout(top,2);
-    auto* inputs=new QHBoxLayout;
-    for(int i=0;i<4;++i) { auto* column=new QVBoxLayout;monitors_[i]=new Monitor(QString("INPUT %1").arg(i+1));column->addWidget(monitors_[i]);previewButtons_[i]=new QPushButton(QString("%1  ·  PVW 선택").arg(i+1));column->addWidget(previewButtons_[i]);inputs->addLayout(column);connect(previewButtons_[i],&QPushButton::clicked,this,[this,i]{engine_.selectPreview(i);});auto* shortcut=new QShortcut(QKeySequence(QString::number(i+1)),this);connect(shortcut,&QShortcut::activated,this,[this,i]{engine_.selectPreview(i);}); }
-    layout->addLayout(inputs,1);
-    auto* controls=new QHBoxLayout;
+    monitors_[5]->setMinimumHeight(220);monitors_[4]->setMinimumHeight(220);top->addWidget(monitors_[5]);top->addWidget(monitors_[4]);monitorColumn->addLayout(top,3);
+    auto* inputs=new QHBoxLayout;inputs->setSpacing(8);
+    for(int i=0;i<4;++i) { auto* column=new QVBoxLayout;column->setSpacing(4);monitors_[i]=new Monitor(QString("INPUT %1").arg(i+1));monitors_[i]->setMinimumHeight(140);column->addWidget(monitors_[i],1);previewButtons_[i]=new QPushButton(QString("INPUT %1   [%1]").arg(i+1));previewButtons_[i]->setMinimumHeight(40);previewButtons_[i]->setToolTip("PVW로 선택합니다. 빨간 테두리는 현재 PGM 송출 입력입니다.");column->addWidget(previewButtons_[i]);inputs->addLayout(column);connect(previewButtons_[i],&QPushButton::clicked,this,[this,i]{engine_.selectPreview(i);});auto* shortcut=new QShortcut(QKeySequence(QString::number(i+1)),this);connect(shortcut,&QShortcut::activated,this,[this,i]{engine_.selectPreview(i);}); }
+    monitorColumn->addLayout(inputs,2);
+    auto* keyHelp=new QLabel("단축키  1~4 PVW 선택 · Space CUT · Enter AUTO · Esc 입력칸에서 빠져나와 단축키 사용      탈리  빨강=PGM 송출 · 초록=PVW");
+    keyHelp->setStyleSheet("color:#7d8fa3;font-size:11px;");monitorColumn->addWidget(keyHelp);
+    auto* side=new QWidget;side->setObjectName("liveControls");side->setFixedWidth(400);auto* sideLayout=new QVBoxLayout(side);sideLayout->setContentsMargins(0,0,0,0);sideLayout->setSpacing(8);body->addWidget(side);
     auto* routingButton=new QPushButton("입출력 설정");header->addWidget(routingButton);
     connect(routingButton,&QPushButton::clicked,this,[this,settingsPage,settingsSections]{settingsSections->setCurrentIndex(0);tabs_->setCurrentWidget(settingsPage);});
-    cut_=new QPushButton("CUT  [Space]");cut_->setMinimumHeight(44);cut_->setStyleSheet("background:#77373b;border-color:#bc5860;");
-    auto_=new QPushButton("AUTO MIX  [Enter]");auto_->setMinimumHeight(44);
-    duration_=new QSpinBox;duration_->setRange(1,600);duration_->setValue(30);duration_->setSuffix(" frames");
-    mute_=new QCheckBox("출력 음소거");mute_->setChecked(true);
-    controls->addWidget(cut_);controls->addWidget(auto_);controls->addWidget(duration_);controls->addSpacing(20);controls->addWidget(mute_);controls->addStretch();
-    controls->addWidget(new QLabel("DVE는 PVW에서 편집 → CUT / AUTO로 PGM에 적용"));layout->addLayout(controls);
-    auto* cgLive=new QHBoxLayout;
-    cgOn_=new QPushButton("CG ON · PVW 설정 적용");cgOff_=new QPushButton("CG OFF");cgOnAir_=new QLabel("CG OFF AIR");
-    cgOn_->setMinimumHeight(44);cgOff_->setMinimumHeight(44);
+    auto* transitionBox=new QGroupBox("전환 · PVW → PGM");auto* tl=new QGridLayout(transitionBox);tl->setSpacing(8);
+    cut_=new QPushButton("CUT\n[Space]");cut_->setMinimumHeight(64);cut_->setStyleSheet("QPushButton{background:#77373b;border-color:#bc5860;font-size:15px;}QPushButton:hover{background:#8c4349;}QPushButton:disabled{color:#627084;background:#1a242f;border-color:#3d5064;}");
+    auto_=new QPushButton("AUTO MIX\n[Enter]");auto_->setMinimumHeight(64);auto_->setStyleSheet("QPushButton{font-size:15px;}");
+    tl->addWidget(cut_,0,0);tl->addWidget(auto_,0,1);
+    duration_=new QSpinBox;duration_->setRange(1,600);duration_->setValue(30);duration_->setSuffix(" frames");duration_->setToolTip("AUTO MIX 전환 시간");
+    auto* durationRow=new QHBoxLayout;durationRow->addWidget(new QLabel("AUTO 시간"));durationRow->addWidget(duration_,1);
+    for(int frames:{15,30,60}){auto* preset=new QPushButton(QString::number(frames));preset->setFixedWidth(46);preset->setStyleSheet("padding:6px 4px;");preset->setToolTip(QString("AUTO 시간을 %1 frames로 설정").arg(frames));durationRow->addWidget(preset);connect(preset,&QPushButton::clicked,this,[this,frames]{duration_->setValue(frames);});}
+    tl->addLayout(durationRow,1,0,1,2);sideLayout->addWidget(transitionBox);
+    auto* cgBox=new QGroupBox("CG 송출 · 배경 전환과 독립");auto* cl=new QGridLayout(cgBox);cl->setSpacing(8);
+    cgOn_=new QPushButton("CG ON\nPVW 설정 적용");cgOff_=new QPushButton("CG OFF");cgOnAir_=new QLabel("CG OFF AIR");cgOnAir_->setWordWrap(true);
+    cgOn_->setMinimumHeight(52);cgOff_->setMinimumHeight(52);
     cgOn_->setToolTip("PVW의 Fill/Key 설정을 PGM에 즉시 적용합니다. 배경은 전환하지 않습니다.");
     cgOff_->setToolTip("PGM의 CG만 내립니다. 배경과 PVW CG 설정은 유지됩니다.");
-    cgLive->addWidget(cgOn_);cgLive->addWidget(cgOff_);cgLive->addWidget(cgOnAir_,1);layout->addLayout(cgLive);
+    cl->addWidget(cgOn_,0,0);cl->addWidget(cgOff_,0,1);cl->addWidget(cgOnAir_,1,0,1,2);sideLayout->addWidget(cgBox);
     connect(cgOn_,&QPushButton::clicked,this,[this]{engine_.setProgramCg(true);});
     connect(cgOff_,&QPushButton::clicked,this,[this]{engine_.setProgramCg(false);});
+    // CG and DVE parameters are edited on PVW; only one editor is shown at a time.
+    auto* editTabs=new QTabWidget;editTabs->setObjectName("pvwEditors");sideLayout->addWidget(editTabs,1);
+    mute_=new QCheckBox("출력 음소거");mute_->setChecked(true);mute_->setToolTip("SDI 출력 오디오를 음소거합니다. 입력 레벨 표시는 계속됩니다.");
+    auto* audioRow=new QHBoxLayout;audioRow->addWidget(mute_);audioRow->addStretch();sideLayout->addLayout(audioRow);
     audioStatus_=new QLabel;audioStatus_->setWordWrap(true);audioStatus_->setFixedHeight(audioStatus_->fontMetrics().lineSpacing()*2+6);audioStatus_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);layout->addWidget(audioStatus_);
     connect(cut_,&QPushButton::clicked,this,[this]{engine_.cut();});connect(auto_,&QPushButton::clicked,this,[this]{engine_.autoMix(duration_->value());});connect(mute_,&QCheckBox::toggled,this,[this](bool m){engine_.setMuted(m);});
     auto* cutKey=new QShortcut(QKeySequence(Qt::Key_Space),this);connect(cutKey,&QShortcut::activated,cut_,&QPushButton::click);
     auto* autoKey=new QShortcut(QKeySequence(Qt::Key_Return),this);connect(autoKey,&QShortcut::activated,auto_,&QPushButton::click);
+    // Esc leaves a numeric field so 1~4/Space/Enter work again without a mouse click.
+    auto* escapeKey=new QShortcut(QKeySequence(Qt::Key_Escape),this);escapeKey->setProperty("alwaysOn",true);
+    connect(escapeKey,&QShortcut::activated,this,[this]{if(auto* focused=QApplication::focusWidget())focused->clearFocus();setFocus();});
     playerMonitor_=new Monitor("PLAYER / INPUT 4");playerMonitor_->setMinimumHeight(270);playerPageLayout->addWidget(playerMonitor_,1);
     auto* playerBox=new QGroupBox("PLAYER / INPUT 4");auto* playerLayout=new QVBoxLayout(playerBox);auto* fileRow=new QHBoxLayout;
     mediaEnabled_=new QCheckBox("INPUT 4 · 내장 플레이어");mediaFile_=new QLineEdit;mediaFile_->setReadOnly(true);mediaFile_->setPlaceholderText("세션과 같은 포맷의 영상 파일을 선택하세요");mediaBrowse_=new QPushButton("파일 열기");
@@ -144,13 +164,12 @@ Window::Window(int receiver) {
     auto* transport=new QHBoxLayout;mediaCue_=new QPushButton("CUE / 처음");mediaPlay_=new QPushButton("재생");mediaPause_=new QPushButton("일시정지");mediaLoop_=new QCheckBox("반복");mediaSeek_=new QSlider(Qt::Horizontal);mediaSeek_->setRange(0,10000);
     transport->addWidget(mediaCue_);transport->addWidget(mediaPlay_);transport->addWidget(mediaPause_);transport->addWidget(mediaLoop_);transport->addWidget(mediaSeek_,1);playerLayout->addLayout(transport);
     mediaStatus_=new QLabel("파일 선택 → 세션 시작 → CUE 확인 → 재생 · INPUT 4를 PVW/PGM으로 선택");mediaStatus_->setFixedHeight(mediaStatus_->fontMetrics().lineSpacing()+6);mediaStatus_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);playerLayout->addWidget(mediaStatus_);playerPageLayout->addWidget(playerBox);
-    auto* playerLink=new QPushButton("플레이어 탭 열기");controls->addWidget(playerLink);connect(playerLink,&QPushButton::clicked,this,[this]{tabs_->setCurrentWidget(playerPage_);});
+    auto* playerLink=new QPushButton("플레이어");playerLink->setToolTip("플레이어 탭 열기");header->insertWidget(header->count()-1,playerLink);connect(playerLink,&QPushButton::clicked,this,[this]{tabs_->setCurrentWidget(playerPage_);});
     connect(mediaBrowse_,&QPushButton::clicked,this,[this]{const auto path=QFileDialog::getOpenFileName(this,"플레이어 영상 선택",mediaFile_->text(),"영상 (*.mxf *.mov *.mp4 *.mkv *.avi *.ts *.m2ts);;모든 파일 (*)");if(!path.isEmpty()){mediaFile_->setText(path);mediaFile_->setToolTip(path);mediaEnabled_->setChecked(true);}});
     connect(mediaEnabled_,&QCheckBox::toggled,this,[this]{refreshDevices();});
     connect(mediaCue_,&QPushButton::clicked,this,[this]{engine_.player().cue();});connect(mediaPlay_,&QPushButton::clicked,this,[this]{engine_.player().play();});connect(mediaPause_,&QPushButton::clicked,this,[this]{engine_.player().pause();});
     connect(mediaLoop_,&QCheckBox::toggled,this,[this](bool b){engine_.player().setLoop(b);});
     connect(mediaSeek_,&QSlider::sliderReleased,this,[this]{engine_.player().seek(engine_.player().status().duration*mediaSeek_->value()/10000.);});
-    auto* lower=new QHBoxLayout;
     auto* sessionBox=new QGroupBox("SESSION / SDI ROUTING");auto* sl=new QVBoxLayout(sessionBox);session_=new QWidget;auto* grid=new QGridLayout(session_);grid->setContentsMargins(0,0,0,0);
     mode_=new QComboBox;mode_->addItems({"HD · 1080i29.97 (59.94 fields)","UHD · 2160p59.94"});sourceMode_=new QComboBox;sourceMode_->addItems({"테스트 패턴 · SDI 사용 안 함","실제 SDI · 입출력 자유 선택","DeckLink 수신 확인 · 출력 없음","KONA 5 수신 확인 · 출력 없음"});
     if(receiver)sourceMode_->setCurrentIndex(receiver==2?3:2);
@@ -159,40 +178,46 @@ Window::Window(int receiver) {
     refresh_=new QPushButton("장치 다시 검색");grid->addWidget(refresh_,4,0,1,2);routingHint_=new QLabel; routingHint_->setWordWrap(true);grid->addWidget(routingHint_,4,2,1,2);sl->addWidget(session_);
     auto* actions=new QHBoxLayout;start_=new QPushButton("세션 시작");start_->setStyleSheet("background:#216455;border-color:#35947d;");stop_=new QPushButton("정지");actions->addWidget(start_);actions->addWidget(stop_);sl->addLayout(actions);
     hardware_=new QLabel;hardware_->setWordWrap(true);hardware_->setStyleSheet("color:#8fa3b9;font-size:11px;");sl->addWidget(hardware_);routingLayout->insertWidget(0,sessionBox);routingLayout->addStretch();
-    auto* dveBox=new QGroupBox("DVE / PICTURE IN PICTURE");dvePanel_=dveBox;auto* dg=new QGridLayout(dveBox);
-    dveEnabled_=new QCheckBox("PVW PIP 사용");dveSource_=new QComboBox;dveSource_->addItems({"INPUT 1","INPUT 2","INPUT 3","INPUT 4"});dg->addWidget(dveEnabled_,0,0,1,2);dg->addWidget(dveSource_,0,2,1,2);
-    const QStringList labels={"X 위치","Y 위치","가로","세로","왼쪽 크롭","위 크롭","오른쪽 크롭","아래 크롭","회전 °","불투명도","테두리"};
-    for(int i=0;i<11;++i) { auto* spin=new QDoubleSpinBox;dveValues_[i]=spin;spin->setDecimals(3);spin->setSingleStep(i==8?5:.01);spin->setRange(i<2?-1:0,i==8?360:(i<4?2:1));if(i==8) spin->setMinimum(-360);dg->addWidget(new QLabel(labels[i]),1+i/2,(i%2)*2);dg->addWidget(spin,1+i/2,(i%2)*2+1);connect(spin,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this]{applyDve();}); }
-    connect(dveEnabled_,&QCheckBox::toggled,this,[this]{applyDve();});connect(dveSource_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{applyDve();});lower->addWidget(dveBox,2);
-    auto* keyBox=new QGroupBox("CG KEY / FILL · PVW에서 확인 → CG ON으로 송출 적용");keyFillPanel_=keyBox;
-    auto* kg=new QGridLayout(keyBox);
+    auto* keyBox=new QWidget;keyFillPanel_=keyBox;
+    auto* kg=new QGridLayout(keyBox);kg->setSpacing(8);
+    auto* keyHint=new QLabel("PVW에서 확인 → CG ON으로 송출");keyHint->setStyleSheet("color:#7d8fa3;");kg->addWidget(keyHint,0,0,1,4);
     keyFillEnabled_=new QCheckBox("PVW CG 미리보기");fillSource_=new QComboBox;keySource_=new QComboBox;
     for(auto* combo:{fillSource_,keySource_})combo->addItems({"INPUT 1","INPUT 2","INPUT 3","INPUT 4"});
     fillSource_->setCurrentIndex(2);keySource_->setCurrentIndex(3);
     keyInvert_=new QCheckBox("Key 반전");keyPremultiplied_=new QCheckBox("Premultiplied Fill");
     keyOpacity_=new QDoubleSpinBox;keyOpacity_->setRange(0,1);keyOpacity_->setSingleStep(.05);keyOpacity_->setValue(1);
-    kg->addWidget(keyFillEnabled_,0,0);kg->addWidget(new QLabel("Fill"),0,1);kg->addWidget(fillSource_,0,2);
-    kg->addWidget(new QLabel("Key"),0,3);kg->addWidget(keySource_,0,4);kg->addWidget(keyInvert_,0,5);
-    kg->addWidget(keyPremultiplied_,0,6);kg->addWidget(new QLabel("불투명도"),0,7);kg->addWidget(keyOpacity_,0,8);
+    kg->addWidget(keyFillEnabled_,1,0,1,4);
+    kg->addWidget(new QLabel("Fill"),2,0);kg->addWidget(fillSource_,2,1);kg->addWidget(new QLabel("Key"),2,2);kg->addWidget(keySource_,2,3);
+    kg->addWidget(keyInvert_,3,0,1,2);kg->addWidget(keyPremultiplied_,3,2,1,2);
+    kg->addWidget(new QLabel("불투명도"),4,0);kg->addWidget(keyOpacity_,4,1);
     keyFillStatus_=new QLabel("Key: 검정=배경 / 흰색=Fill · Fill/Key는 서로 다른 입력 · 동일 포맷·동기 신호 필요");
-    keyFillStatus_->setWordWrap(true);kg->addWidget(keyFillStatus_,1,0,1,9);layout->addWidget(keyBox);layout->addLayout(lower);
+    keyFillStatus_->setWordWrap(true);keyFillStatus_->setStyleSheet("color:#93a5b8;");kg->addWidget(keyFillStatus_,5,0,1,4);kg->setRowStretch(6,1);
+    kg->setColumnStretch(1,1);kg->setColumnStretch(3,1);editTabs->addTab(keyBox,"CG Key / Fill");
     for(auto* check:{keyFillEnabled_,keyInvert_,keyPremultiplied_})connect(check,&QCheckBox::toggled,this,[this]{applyKeyFill();});
     for(auto* combo:{fillSource_,keySource_})connect(combo,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{applyKeyFill();});
     connect(keyOpacity_,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this]{applyKeyFill();});
+    auto* dveBox=new QWidget;dvePanel_=dveBox;auto* dg=new QGridLayout(dveBox);dg->setHorizontalSpacing(8);dg->setVerticalSpacing(4);
+    auto* dveHint=new QLabel("PVW에서 편집 → CUT / AUTO로 PGM에 적용");dveHint->setStyleSheet("color:#7d8fa3;");dg->addWidget(dveHint,0,0,1,4);
+    dveEnabled_=new QCheckBox("PVW PIP 사용");dveSource_=new QComboBox;dveSource_->addItems({"INPUT 1","INPUT 2","INPUT 3","INPUT 4"});dg->addWidget(dveEnabled_,1,0,1,2);dg->addWidget(dveSource_,1,2,1,2);
+    const QStringList labels={"X 위치","Y 위치","가로","세로","왼쪽 크롭","위 크롭","오른쪽 크롭","아래 크롭","회전 °","불투명도","테두리"};
+    for(int i=0;i<11;++i) { auto* spin=new QDoubleSpinBox;dveValues_[i]=spin;spin->setDecimals(3);spin->setSingleStep(i==8?5:.01);spin->setRange(i<2?-1:0,i==8?360:(i<4?2:1));if(i==8) spin->setMinimum(-360);dg->addWidget(new QLabel(labels[i]),2+i/2,(i%2)*2);dg->addWidget(spin,2+i/2,(i%2)*2+1);connect(spin,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this]{applyDve();}); }
+    dg->setColumnStretch(1,1);dg->setColumnStretch(3,1);dg->setRowStretch(8,1);
+    connect(dveEnabled_,&QCheckBox::toggled,this,[this]{applyDve();});connect(dveSource_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{applyDve();});editTabs->addTab(dveBox,"DVE / PIP");
     status_=new QLabel("준비 · 세션을 시작하면 영상이 표시됩니다.");status_->setWordWrap(true);layout->addWidget(status_);
     // Counters and errors must never resize the video grid as the text wraps.
     status_->setFixedHeight(status_->fontMetrics().lineSpacing()*3+8);status_->setAlignment(Qt::AlignLeft|Qt::AlignTop);
     status_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
-    connect(refresh_,&QPushButton::clicked,this,[this]{refreshDevices();});connect(start_,&QPushButton::clicked,this,[this]{startSession();});connect(stop_,&QPushButton::clicked,this,[this]{engine_.stop();update();});
+    connect(refresh_,&QPushButton::clicked,this,[this]{refreshDevices();});connect(start_,&QPushButton::clicked,this,[this]{startSession();});connect(stop_,&QPushButton::clicked,this,[this]{stopSession();});
+    connect(quickStart_,&QPushButton::clicked,this,[this]{startSession();});connect(quickStop_,&QPushButton::clicked,this,[this]{stopSession();});
     connect(sourceMode_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{refreshDevices();});
     QSettings settings;mediaFile_->setText(settings.value("mediaFile").toString());mediaLoop_->setChecked(settings.value("mediaLoop",false).toBool());mode_->setCurrentIndex(receiver?1:settings.value("mode",0).toInt());refreshDevices();
     if(!receiver&&settings.contains("routingPreset"))loadSettings();
     connect(qApp,&QApplication::focusChanged,this,[this](QWidget*,QWidget* focused) {
         bool editing=false;
         for(auto* p=focused;p;p=p->parentWidget()) if(qobject_cast<QLineEdit*>(p)||qobject_cast<QAbstractSpinBox*>(p)||qobject_cast<QComboBox*>(p)) {editing=true;break;}
-        for(auto* shortcut:findChildren<QShortcut*>())shortcut->setEnabled(!editing&&tabs_->currentIndex()==0);
+        for(auto* shortcut:findChildren<QShortcut*>())if(!shortcut->property("alwaysOn").toBool())shortcut->setEnabled(!editing&&tabs_->currentIndex()==0);
     });
-    connect(tabs_,&QTabWidget::currentChanged,this,[this]{for(auto* shortcut:findChildren<QShortcut*>())shortcut->setEnabled(tabs_->currentIndex()==0);});
+    connect(tabs_,&QTabWidget::currentChanged,this,[this]{for(auto* shortcut:findChildren<QShortcut*>())if(!shortcut->property("alwaysOn").toBool())shortcut->setEnabled(tabs_->currentIndex()==0);});
     connect(&timer_,&QTimer::timeout,this,[this]{update();});timer_.setTimerType(Qt::PreciseTimer);timer_.start(16);update();
 }
 Window::~Window() { engine_.stop(); }
@@ -236,7 +261,15 @@ void Window::loadSettings() {
     QJsonParseError error;const auto doc=QJsonDocument::fromJson(settings.value("routingPreset").toByteArray(),&error);
     if(error.error!=QJsonParseError::NoError||!doc.isObject()||!applySettings(doc.object()))settingsStatus_->setText("저장 설정 형식이 올바르지 않습니다. 현재 설정은 유지됩니다.");
 }
+bool Window::confirmStopOnAir(const QString& action) {
+    const auto s=engine_.snapshot();
+    if(!(s.running||s.starting)||s.synthetic||s.receiveOnly)return true;
+    return QMessageBox::question(this,"SW · 송출 중",QString("SDI 세션이 실행 중입니다.\n%1 PGM/PVW SDI 출력이 끊깁니다. 계속할까요?").arg(action),
+        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
+}
+void Window::stopSession() { if(confirmStopOnAir("정지하면"))engine_.stop();update(); }
 void Window::closeEvent(QCloseEvent* event) {
+    if(!confirmStopOnAir("프로그램을 닫으면")){event->ignore();return;}
     engine_.stop();nextControls_={};nextDiagnostics_={};update();portablePlayer_->shutdown();QMainWindow::closeEvent(event);
     // A foreign QWindow can keep Qt's last-window tracking alive after the
     // main widget closes. Explicitly finish the single-main-window application.
@@ -309,7 +342,7 @@ void Window::applyKeyFill() {
     engine_.setKeyFill(k);
 }
 void Window::update() {
-    auto s=engine_.snapshot();const bool busy=s.running||s.starting;session_->setEnabled(!busy);start_->setEnabled(!busy);stop_->setEnabled(busy);cut_->setEnabled(s.running&&!s.state.transitioning);auto_->setEnabled(cut_->isEnabled());dvePanel_->setEnabled(s.running&&!s.state.transitioning);
+    auto s=engine_.snapshot();const bool busy=s.running||s.starting;session_->setEnabled(!busy);start_->setEnabled(!busy);stop_->setEnabled(busy);quickStart_->setEnabled(!busy);quickStop_->setEnabled(busy);cut_->setEnabled(s.running&&!s.state.transitioning);auto_->setEnabled(cut_->isEnabled());dvePanel_->setEnabled(s.running&&!s.state.transitioning);
     keyFillPanel_->setEnabled(s.running&&!s.state.transitioning);
     loadSettings_->setEnabled(!busy);
     const auto& liveCg=s.state.program.keyFill;const auto& stagedCg=s.state.preview.keyFill;
@@ -336,7 +369,14 @@ void Window::update() {
             if(i>=4&&!s.outputAssigned[i-4])label="LOCAL · SDI 출력 없음";
         }
         if(i==3&&s.media.active)label=s.media.error.empty()?(s.media.playing?"PLAYER · PLAY":s.media.eof?"PLAYER · END":"PLAYER · HOLD"):"PLAYER · ERROR";
-        QColor color=i==4?QColor("#ed6a73"):i==5?QColor("#4ed2a0"):QColor("#69809b");monitors_[i]->updateImage(s.monitors[i],label,color,s.monitorFrames!=lastMonitorFrames_);
+        QColor color=i==4?QColor("#ed6a73"):i==5?QColor("#4ed2a0"):QColor("#69809b");
+        // Input tally: red = on PGM, green = on PVW, so the operator sees the bus state on the source itself.
+        if(i<4&&s.running) {
+            const bool onProgram=i==s.state.program.background,onPreview=i==s.state.preview.background;
+            if(onProgram){color=QColor("#ed6a73");label="PGM · "+label;}
+            else if(onPreview){color=QColor("#4ed2a0");label="PVW · "+label;}
+        }
+        monitors_[i]->updateImage(s.monitors[i],label,color,s.monitorFrames!=lastMonitorFrames_);
     }
     playerMonitor_->updateImage(s.monitors[3],s.media.active?"INPUT 4":"STOPPED",QColor("#4ed2a0"),s.monitorFrames!=lastMonitorFrames_);
     lastMonitorFrames_=s.monitorFrames;
@@ -347,7 +387,8 @@ void Window::update() {
         mediaStatus_->setText(text);mediaStatus_->setToolTip(text);mediaStatus_->setStyleSheet(s.media.error.empty()?"color:#93a5b8;":"color:#ff929a;");
         if(!mediaSeek_->isSliderDown()&&s.media.duration>0)mediaSeek_->setValue(int(s.media.position/s.media.duration*10000));
     }else mediaStatus_->setText("파일 선택 → 세션 시작 → CUE 확인 → 재생 · INPUT 4를 PVW/PGM으로 선택");
-    for(int i=0;i<4;++i) { previewButtons_[i]->setEnabled(s.running&&!s.state.transitioning);previewButtons_[i]->setStyleSheet(i==s.state.preview.background?"background:#216455;border-color:#4ed2a0;":""); }
+    for(int i=0;i<4;++i) { previewButtons_[i]->setEnabled(s.running&&!s.state.transitioning);const bool pvw=s.running&&i==s.state.preview.background,pgm=s.running&&i==s.state.program.background;
+        previewButtons_[i]->setStyleSheet(QString(pvw?"background:#216455;":pgm?"background:#4a2a2f;":"")+(pgm?"border:2px solid #ed6a73;":pvw?"border-color:#4ed2a0;":"")); }
     syncing_=true;const auto& d=s.state.preview.dve;dveEnabled_->setChecked(d.enabled);dveSource_->setCurrentIndex(d.source);
     const float values[]={d.x,d.y,d.width,d.height,d.cropLeft,d.cropTop,d.cropRight,d.cropBottom,d.rotation,d.opacity,d.border};
     for(int i=0;i<11;++i) if(!dveValues_[i]->hasFocus()) dveValues_[i]->setValue(values[i]);syncing_=false;
@@ -379,6 +420,8 @@ void Window::update() {
     if(!s.receiveOnly)status+=QString("  |  %1 ms  ·  마감 초과(누적) %2  ·  I/O 드롭 %3  ·  오디오 부족 %4").arg(s.renderMs,0,'f',1).arg(s.overruns).arg(dropped).arg(s.audioUnderruns);
     if(!s.adapter.empty())status+="  |  "+QString::fromStdString(s.adapter);
     if(!s.error.empty())status="세션 오류: "+QString::fromStdString(s.error);
+    sessionBadge_->setText(!s.error.empty()?"● 세션 오류":s.starting?"● 시작 중":!s.running?"● 정지":s.receiveOnly?"● 수신 확인":s.synthetic?"● 테스트 패턴":"● SDI 송출 중");
+    sessionBadge_->setStyleSheet(!s.error.empty()?"background:#5a2328;color:#ffb3b9;":s.running&&!s.synthetic&&!s.receiveOnly?"background:#77373b;color:#ffffff;":s.running||s.starting?"background:#216455;color:#ffffff;":"background:#1e2a36;color:#93a5b8;");
     status_->setText(status);status_->setStyleSheet(s.error.empty()?"color:#93a5b8;":"color:#ff929a;");
     status_->setToolTip(status);
     if((!diagnosticsPath_.isEmpty()||sessionLog_.isOpen()||(logEnabled_->isChecked()&&busy))

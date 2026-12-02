@@ -46,7 +46,8 @@ private:
     std::array<QPushButton*,4> previewButtons_{};
     std::array<QComboBox*,6> ports_{};
     QComboBox *mode_,*sourceMode_,*dveSource_;
-    QPushButton *start_,*stop_,*refresh_,*cut_,*auto_;
+    QPushButton *start_,*stop_,*refresh_,*cut_,*auto_,*quickStart_,*quickStop_;
+    QLabel* sessionBadge_;
     QSpinBox* duration_;
     QCheckBox *dveEnabled_,*mute_;
     std::array<QDoubleSpinBox*,11> dveValues_{};
@@ -74,6 +75,8 @@ private:
     QComboBox* playerMode_;
     void refreshDevices();
     void startSession();
+    void stopSession();
+    bool confirmStopOnAir(const QString& action);
     void update();
     void applyDve();
     void applyKeyFill();
