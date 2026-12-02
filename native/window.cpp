@@ -50,8 +50,8 @@ void Monitor::paintEvent(QPaintEvent*) {
     p.setFont(QFont("Segoe UI",9,QFont::DemiBold));p.drawText(12,21,title_);p.drawText(QRect(65,3,width()-76,26),Qt::AlignRight|Qt::AlignVCenter,status_);
 }
 Window::Window(int receiver) {
-    setWindowTitle("SW 0.7.5 CUDA / CG / Free Routing — Software Video Switcher");resize(1480,940);
-    setStyleSheet(R"(QMainWindow,QWidget{background:#111820;color:#dce3ec;font-family:'Segoe UI';font-size:12px;}QGroupBox{border:1px solid #303e4e;border-radius:6px;margin-top:18px;padding:10px;}QGroupBox::title{subcontrol-origin:margin;left:10px;color:#8fa3b9;}QPushButton{background:#263444;border:1px solid #3d5064;padding:9px 14px;border-radius:4px;font-weight:600;}QPushButton:hover{background:#354960;}QPushButton:disabled{color:#627084;background:#1a242f;}QComboBox,QSpinBox,QDoubleSpinBox{background:#1b2835;border:1px solid #3d5064;border-radius:3px;padding:5px;}QLabel#headline{font-size:23px;font-weight:700;}QCheckBox{spacing:8px;}QScrollArea{border:0;})");
+    setWindowTitle("SW 0.8.0 CUDA / CG / Free Routing — Software Video Switcher");resize(1480,940);
+    setStyleSheet(R"(QMainWindow,QWidget{background:#111820;color:#dce3ec;font-family:'Segoe UI';font-size:12px;}QGroupBox{border:1px solid #303e4e;border-radius:6px;margin-top:18px;padding:10px;}QGroupBox::title{subcontrol-origin:margin;left:10px;color:#8fa3b9;}QPushButton{background:#263444;border:1px solid #3d5064;padding:9px 14px;border-radius:4px;font-weight:600;}QPushButton:hover{background:#354960;}QPushButton:disabled{color:#627084;background:#1a242f;}QComboBox,QSpinBox,QDoubleSpinBox{background:#1b2835;border:1px solid #3d5064;border-radius:3px;padding:5px;}QLabel#headline{font-size:23px;font-weight:700;}QCheckBox{spacing:8px;}QScrollArea{border:0;}QTabWidget::pane{border:1px solid #303e4e;}QTabBar::tab{background:#18232e;color:#8fa3b9;padding:8px 16px;border:1px solid #303e4e;}QTabBar::tab:selected{background:#263444;color:#dce3ec;border-top:2px solid #4ed2a0;})");
     tabs_=new QTabWidget;setCentralWidget(tabs_);
     auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);tabs_->addTab(scroll,"스위처");
     playerPage_=new QWidget;auto* playerTabLayout=new QVBoxLayout(playerPage_);playerTabLayout->setContentsMargins(12,8,12,8);tabs_->addTab(playerPage_,"플레이어");
@@ -59,9 +59,19 @@ Window::Window(int receiver) {
     auto* playerStack=new QStackedWidget;playerTabLayout->addWidget(playerStack,1);portablePlayer_=new PortablePlayer;playerStack->addWidget(portablePlayer_);
     auto* internalPage=new QWidget;auto* playerPageLayout=new QVBoxLayout(internalPage);playerPageLayout->setContentsMargins(8,8,8,8);playerStack->addWidget(internalPage);
     connect(playerMode_,qOverload<int>(&QComboBox::currentIndexChanged),playerStack,&QStackedWidget::setCurrentIndex);
-    auto* root=new QWidget;scroll->setWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(20,14,20,14);layout->setSpacing(12);
-    auto* header=new QHBoxLayout;auto* title=new QLabel("SW   /   VIDEO SWITCHER");title->setObjectName("headline");header->addWidget(title);header->addStretch();
-    auto* version=new QLabel("C++ · GPU 합성  |  개발 버전 0.7.5 · D3D11 합성 / CUDA 전송 · 입출력 선택");version->setStyleSheet("color:#8fa3b9;");header->addWidget(version);layout->addLayout(header);
+    auto* root=new QWidget;scroll->setWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(16,10,16,10);layout->setSpacing(8);
+    auto* header=new QHBoxLayout;auto* title=new QLabel("SW   /   VIDEO SWITCHER");title->setObjectName("headline");header->addWidget(title);sessionBadge_=new QLabel("● 정지");sessionBadge_->setMinimumWidth(100);sessionBadge_->setAlignment(Qt::AlignCenter);header->addWidget(sessionBadge_);header->addStretch();
+    auto* version=new QLabel("개발 버전 0.8.0 · D3D11 / CUDA");version->setStyleSheet("color:#8fa3b9;font-size:11px;");
+    version->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);header->addWidget(version,1);
+    headerStart_=new QPushButton("▶ 세션 시작");headerStop_=new QPushButton("■ 정지");header->addWidget(headerStart_);header->addWidget(headerStop_);
+    auto* playerLink=new QPushButton("플레이어");header->addWidget(playerLink);
+    connect(playerLink,&QPushButton::clicked,this,[this]{tabs_->setCurrentWidget(playerPage_);});layout->addLayout(header);
+    auto* body=new QHBoxLayout;body->setSpacing(12);layout->addLayout(body,1);
+    videoArea_=new QWidget;auto* videoLayout=new QVBoxLayout(videoArea_);videoLayout->setContentsMargins(0,0,0,0);videoLayout->setSpacing(8);body->addWidget(videoArea_,1);
+    operationPanel_=new QWidget;operationPanel_->setMinimumWidth(365);operationPanel_->setMaximumWidth(420);
+    auto* operations=new QVBoxLayout(operationPanel_);operations->setContentsMargins(0,0,0,0);operations->setSpacing(8);body->addWidget(operationPanel_);
+    shortcutHint_=new QLabel;shortcutHint_->setWordWrap(true);shortcutHint_->setFixedHeight(32);shortcutHint_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    shortcutHint_->setStyleSheet("color:#8fa3b9;font-size:11px;");
     auto* monitorRateRow=new QHBoxLayout;
     monitorRateRow->addWidget(new QLabel("미리보기 갱신"));
     auto* monitorRate=new QComboBox;monitorRate_=monitorRate;
@@ -112,31 +122,33 @@ Window::Window(int receiver) {
     connect(guideTop,&QPushButton::clicked,this,[guide]{guide->moveCursor(QTextCursor::Start);});
     auto* top=new QHBoxLayout;
     monitors_[5]=new Monitor("PREVIEW");monitors_[4]=new Monitor("PROGRAM");
-    monitors_[5]->setMinimumHeight(235);monitors_[4]->setMinimumHeight(235);top->addWidget(monitors_[5]);top->addWidget(monitors_[4]);layout->addLayout(top,2);
+    monitors_[5]->setMinimumHeight(235);monitors_[4]->setMinimumHeight(235);top->addWidget(monitors_[5]);top->addWidget(monitors_[4]);videoLayout->addLayout(top,3);
     auto* inputs=new QHBoxLayout;
-    for(int i=0;i<4;++i) { auto* column=new QVBoxLayout;monitors_[i]=new Monitor(QString("INPUT %1").arg(i+1));column->addWidget(monitors_[i]);previewButtons_[i]=new QPushButton(QString("%1  ·  PVW 선택").arg(i+1));column->addWidget(previewButtons_[i]);inputs->addLayout(column);connect(previewButtons_[i],&QPushButton::clicked,this,[this,i]{engine_.selectPreview(i);});auto* shortcut=new QShortcut(QKeySequence(QString::number(i+1)),this);connect(shortcut,&QShortcut::activated,this,[this,i]{engine_.selectPreview(i);}); }
-    layout->addLayout(inputs,1);
-    auto* controls=new QHBoxLayout;
+    for(int i=0;i<4;++i) { auto* column=new QVBoxLayout;monitors_[i]=new Monitor(QString("INPUT %1").arg(i+1));monitors_[i]->setMinimumWidth(120);column->setSpacing(5);column->addWidget(monitors_[i],1);previewButtons_[i]=new QPushButton(QString("%1  ·  PVW 선택").arg(i+1));column->addWidget(previewButtons_[i]);inputs->addLayout(column);connect(previewButtons_[i],&QPushButton::clicked,this,[this,i]{engine_.selectPreview(i);}); }
+    videoLayout->addLayout(inputs,2);videoLayout->addWidget(shortcutHint_);
+    auto* transitionBox=new QGroupBox("전환 · PVW → PGM");auto* transitionLayout=new QVBoxLayout(transitionBox);auto* controls=new QHBoxLayout;transitionLayout->addLayout(controls);operations->addWidget(transitionBox);
     auto* routingButton=new QPushButton("입출력 설정");header->addWidget(routingButton);
     connect(routingButton,&QPushButton::clicked,this,[this,settingsPage,settingsSections]{settingsSections->setCurrentIndex(0);tabs_->setCurrentWidget(settingsPage);});
-    cut_=new QPushButton("CUT  [Space]");cut_->setMinimumHeight(44);cut_->setStyleSheet("background:#77373b;border-color:#bc5860;");
-    auto_=new QPushButton("AUTO MIX  [Enter]");auto_->setMinimumHeight(44);
+    cut_=new QPushButton("CUT  [Space]");cut_->setMinimumHeight(64);cut_->setStyleSheet("background:#77373b;border-color:#bc5860;");
+    auto_=new QPushButton("AUTO MIX  [Enter]");auto_->setMinimumHeight(64);
     duration_=new QSpinBox;duration_->setRange(1,600);duration_->setValue(30);duration_->setSuffix(" frames");
     mute_=new QCheckBox("출력 음소거");mute_->setChecked(true);
-    controls->addWidget(cut_);controls->addWidget(auto_);controls->addWidget(duration_);controls->addSpacing(20);controls->addWidget(mute_);controls->addStretch();
-    controls->addWidget(new QLabel("DVE는 PVW에서 편집 → CUT / AUTO로 PGM에 적용"));layout->addLayout(controls);
-    auto* cgLive=new QHBoxLayout;
+    controls->addWidget(cut_,1);controls->addWidget(auto_,1);
+    auto* durationRow=new QHBoxLayout;durationRow->addWidget(new QLabel("AUTO 시간"));durationRow->addWidget(duration_,1);
+    for(int frames:{15,30,60}){auto* preset=new QPushButton(QString::number(frames));preset->setFixedWidth(42);preset->setStyleSheet("padding:5px;");durationRow->addWidget(preset);connect(preset,&QPushButton::clicked,this,[this,frames]{duration_->setValue(frames);});}
+    transitionLayout->addLayout(durationRow);
+    auto* cgBox=new QGroupBox("CG 송출 · 배경 전환과 독립");auto* cgLayout=new QVBoxLayout(cgBox);auto* cgLive=new QHBoxLayout;cgLayout->addLayout(cgLive);operations->addWidget(cgBox);
     cgOn_=new QPushButton("CG ON · PVW 설정 적용");cgOff_=new QPushButton("CG OFF");cgOnAir_=new QLabel("CG OFF AIR");
     cgOn_->setMinimumHeight(44);cgOff_->setMinimumHeight(44);
     cgOn_->setToolTip("PVW의 Fill/Key 설정을 PGM에 즉시 적용합니다. 배경은 전환하지 않습니다.");
     cgOff_->setToolTip("PGM의 CG만 내립니다. 배경과 PVW CG 설정은 유지됩니다.");
-    cgLive->addWidget(cgOn_);cgLive->addWidget(cgOff_);cgLive->addWidget(cgOnAir_,1);layout->addLayout(cgLive);
+    cgLive->addWidget(cgOn_,1);cgLive->addWidget(cgOff_,1);cgLayout->addWidget(cgOnAir_);
     connect(cgOn_,&QPushButton::clicked,this,[this]{engine_.setProgramCg(true);});
     connect(cgOff_,&QPushButton::clicked,this,[this]{engine_.setProgramCg(false);});
     audioStatus_=new QLabel;audioStatus_->setWordWrap(true);audioStatus_->setFixedHeight(audioStatus_->fontMetrics().lineSpacing()*2+6);audioStatus_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);layout->addWidget(audioStatus_);
     connect(cut_,&QPushButton::clicked,this,[this]{engine_.cut();});connect(auto_,&QPushButton::clicked,this,[this]{engine_.autoMix(duration_->value());});connect(mute_,&QCheckBox::toggled,this,[this](bool m){engine_.setMuted(m);});
-    auto* cutKey=new QShortcut(QKeySequence(Qt::Key_Space),this);connect(cutKey,&QShortcut::activated,cut_,&QPushButton::click);
-    auto* autoKey=new QShortcut(QKeySequence(Qt::Key_Return),this);connect(autoKey,&QShortcut::activated,auto_,&QPushButton::click);
+
+
     playerMonitor_=new Monitor("PLAYER / INPUT 4");playerMonitor_->setMinimumHeight(270);playerPageLayout->addWidget(playerMonitor_,1);
     auto* playerBox=new QGroupBox("PLAYER / INPUT 4");auto* playerLayout=new QVBoxLayout(playerBox);auto* fileRow=new QHBoxLayout;
     mediaEnabled_=new QCheckBox("INPUT 4 · 내장 플레이어");mediaFile_=new QLineEdit;mediaFile_->setReadOnly(true);mediaFile_->setPlaceholderText("세션과 같은 포맷의 영상 파일을 선택하세요");mediaBrowse_=new QPushButton("파일 열기");
@@ -144,38 +156,39 @@ Window::Window(int receiver) {
     auto* transport=new QHBoxLayout;mediaCue_=new QPushButton("CUE / 처음");mediaPlay_=new QPushButton("재생");mediaPause_=new QPushButton("일시정지");mediaLoop_=new QCheckBox("반복");mediaSeek_=new QSlider(Qt::Horizontal);mediaSeek_->setRange(0,10000);
     transport->addWidget(mediaCue_);transport->addWidget(mediaPlay_);transport->addWidget(mediaPause_);transport->addWidget(mediaLoop_);transport->addWidget(mediaSeek_,1);playerLayout->addLayout(transport);
     mediaStatus_=new QLabel("파일 선택 → 세션 시작 → CUE 확인 → 재생 · INPUT 4를 PVW/PGM으로 선택");mediaStatus_->setFixedHeight(mediaStatus_->fontMetrics().lineSpacing()+6);mediaStatus_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);playerLayout->addWidget(mediaStatus_);playerPageLayout->addWidget(playerBox);
-    auto* playerLink=new QPushButton("플레이어 탭 열기");controls->addWidget(playerLink);connect(playerLink,&QPushButton::clicked,this,[this]{tabs_->setCurrentWidget(playerPage_);});
+
     connect(mediaBrowse_,&QPushButton::clicked,this,[this]{const auto path=QFileDialog::getOpenFileName(this,"플레이어 영상 선택",mediaFile_->text(),"영상 (*.mxf *.mov *.mp4 *.mkv *.avi *.ts *.m2ts);;모든 파일 (*)");if(!path.isEmpty()){mediaFile_->setText(path);mediaFile_->setToolTip(path);mediaEnabled_->setChecked(true);}});
     connect(mediaEnabled_,&QCheckBox::toggled,this,[this]{refreshDevices();});
     connect(mediaCue_,&QPushButton::clicked,this,[this]{engine_.player().cue();});connect(mediaPlay_,&QPushButton::clicked,this,[this]{engine_.player().play();});connect(mediaPause_,&QPushButton::clicked,this,[this]{engine_.player().pause();});
     connect(mediaLoop_,&QCheckBox::toggled,this,[this](bool b){engine_.player().setLoop(b);});
     connect(mediaSeek_,&QSlider::sliderReleased,this,[this]{engine_.player().seek(engine_.player().status().duration*mediaSeek_->value()/10000.);});
-    auto* lower=new QHBoxLayout;
+    effectsTabs_=new QTabWidget;effectsTabs_->setObjectName("effectsTabs");operations->addWidget(effectsTabs_,1);operations->addWidget(mute_);
     auto* sessionBox=new QGroupBox("SESSION / SDI ROUTING");auto* sl=new QVBoxLayout(sessionBox);session_=new QWidget;auto* grid=new QGridLayout(session_);grid->setContentsMargins(0,0,0,0);
     mode_=new QComboBox;mode_->addItems({"HD · 1080i29.97 (59.94 fields)","UHD · 2160p59.94"});sourceMode_=new QComboBox;sourceMode_->addItems({"테스트 패턴 · SDI 사용 안 함","실제 SDI · 입출력 자유 선택","DeckLink 수신 확인 · 출력 없음","KONA 5 수신 확인 · 출력 없음"});
     if(receiver)sourceMode_->setCurrentIndex(receiver==2?3:2);
     grid->addWidget(sourceMode_,0,0,1,2);grid->addWidget(mode_,0,2,1,2);
     for(int i=0;i<6;++i) { ports_[i]=new QComboBox;ports_[i]->setMinimumWidth(180);ports_[i]->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);grid->addWidget(new QLabel(i<4?QString("IN %1").arg(i+1):(i==4?"OUT 1 / PGM":"OUT 2 / PVW")),1+i/2,(i%2)*2);grid->addWidget(ports_[i],1+i/2,(i%2)*2+1); }
     refresh_=new QPushButton("장치 다시 검색");grid->addWidget(refresh_,4,0,1,2);routingHint_=new QLabel; routingHint_->setWordWrap(true);grid->addWidget(routingHint_,4,2,1,2);sl->addWidget(session_);
-    auto* actions=new QHBoxLayout;start_=new QPushButton("세션 시작");start_->setStyleSheet("background:#216455;border-color:#35947d;");stop_=new QPushButton("정지");actions->addWidget(start_);actions->addWidget(stop_);sl->addLayout(actions);
+    auto* actions=new QHBoxLayout;start_=new QPushButton("세션 시작");start_->setStyleSheet("background:#216455;border-color:#35947d;");stop_=new QPushButton("정지");actions->addWidget(start_);actions->addWidget(stop_);sl->addLayout(actions);connect(headerStart_,&QPushButton::clicked,start_,&QPushButton::click);connect(headerStop_,&QPushButton::clicked,stop_,&QPushButton::click);
     hardware_=new QLabel;hardware_->setWordWrap(true);hardware_->setStyleSheet("color:#8fa3b9;font-size:11px;");sl->addWidget(hardware_);routingLayout->insertWidget(0,sessionBox);routingLayout->addStretch();
-    auto* dveBox=new QGroupBox("DVE / PICTURE IN PICTURE");dvePanel_=dveBox;auto* dg=new QGridLayout(dveBox);
+    auto* dveBox=new QWidget;dvePanel_=dveBox;auto* dg=new QGridLayout(dveBox);
     dveEnabled_=new QCheckBox("PVW PIP 사용");dveSource_=new QComboBox;dveSource_->addItems({"INPUT 1","INPUT 2","INPUT 3","INPUT 4"});dg->addWidget(dveEnabled_,0,0,1,2);dg->addWidget(dveSource_,0,2,1,2);
     const QStringList labels={"X 위치","Y 위치","가로","세로","왼쪽 크롭","위 크롭","오른쪽 크롭","아래 크롭","회전 °","불투명도","테두리"};
     for(int i=0;i<11;++i) { auto* spin=new QDoubleSpinBox;dveValues_[i]=spin;spin->setDecimals(3);spin->setSingleStep(i==8?5:.01);spin->setRange(i<2?-1:0,i==8?360:(i<4?2:1));if(i==8) spin->setMinimum(-360);dg->addWidget(new QLabel(labels[i]),1+i/2,(i%2)*2);dg->addWidget(spin,1+i/2,(i%2)*2+1);connect(spin,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this]{applyDve();}); }
-    connect(dveEnabled_,&QCheckBox::toggled,this,[this]{applyDve();});connect(dveSource_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{applyDve();});lower->addWidget(dveBox,2);
-    auto* keyBox=new QGroupBox("CG KEY / FILL · PVW에서 확인 → CG ON으로 송출 적용");keyFillPanel_=keyBox;
+    connect(dveEnabled_,&QCheckBox::toggled,this,[this]{applyDve();});connect(dveSource_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{applyDve();});dg->setRowStretch(7,1);
+    auto* keyBox=new QWidget;keyFillPanel_=keyBox;
     auto* kg=new QGridLayout(keyBox);
     keyFillEnabled_=new QCheckBox("PVW CG 미리보기");fillSource_=new QComboBox;keySource_=new QComboBox;
     for(auto* combo:{fillSource_,keySource_})combo->addItems({"INPUT 1","INPUT 2","INPUT 3","INPUT 4"});
     fillSource_->setCurrentIndex(2);keySource_->setCurrentIndex(3);
     keyInvert_=new QCheckBox("Key 반전");keyPremultiplied_=new QCheckBox("Premultiplied Fill");
     keyOpacity_=new QDoubleSpinBox;keyOpacity_->setRange(0,1);keyOpacity_->setSingleStep(.05);keyOpacity_->setValue(1);
-    kg->addWidget(keyFillEnabled_,0,0);kg->addWidget(new QLabel("Fill"),0,1);kg->addWidget(fillSource_,0,2);
-    kg->addWidget(new QLabel("Key"),0,3);kg->addWidget(keySource_,0,4);kg->addWidget(keyInvert_,0,5);
-    kg->addWidget(keyPremultiplied_,0,6);kg->addWidget(new QLabel("불투명도"),0,7);kg->addWidget(keyOpacity_,0,8);
+    auto* cgHelp=new QLabel("PVW에서 확인 → CG ON으로 송출");cgHelp->setStyleSheet("color:#8fa3b9;");kg->addWidget(cgHelp,0,0,1,4);
+    kg->addWidget(keyFillEnabled_,1,0,1,4);kg->addWidget(new QLabel("Fill"),2,0);kg->addWidget(fillSource_,2,1);
+    kg->addWidget(new QLabel("Key"),2,2);kg->addWidget(keySource_,2,3);kg->setColumnStretch(1,1);kg->setColumnStretch(3,1);
+    kg->addWidget(keyInvert_,3,0,1,2);kg->addWidget(keyPremultiplied_,3,2,1,2);kg->addWidget(new QLabel("불투명도"),4,0);kg->addWidget(keyOpacity_,4,1);
     keyFillStatus_=new QLabel("Key: 검정=배경 / 흰색=Fill · Fill/Key는 서로 다른 입력 · 동일 포맷·동기 신호 필요");
-    keyFillStatus_->setWordWrap(true);kg->addWidget(keyFillStatus_,1,0,1,9);layout->addWidget(keyBox);layout->addLayout(lower);
+    keyFillStatus_->setWordWrap(true);keyFillStatus_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);keyFillStatus_->setFixedHeight(54);keyFillStatus_->setStyleSheet("color:#8fa3b9;");kg->addWidget(keyFillStatus_,5,0,1,4);kg->setRowStretch(6,1);effectsTabs_->addTab(keyBox,"CG Key / Fill");effectsTabs_->addTab(dveBox,"DVE / PIP");
     for(auto* check:{keyFillEnabled_,keyInvert_,keyPremultiplied_})connect(check,&QCheckBox::toggled,this,[this]{applyKeyFill();});
     for(auto* combo:{fillSource_,keySource_})connect(combo,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{applyKeyFill();});
     connect(keyOpacity_,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this]{applyKeyFill();});
@@ -187,12 +200,7 @@ Window::Window(int receiver) {
     connect(sourceMode_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{refreshDevices();});
     QSettings settings;mediaFile_->setText(settings.value("mediaFile").toString());mediaLoop_->setChecked(settings.value("mediaLoop",false).toBool());mode_->setCurrentIndex(receiver?1:settings.value("mode",0).toInt());refreshDevices();
     if(!receiver&&settings.contains("routingPreset"))loadSettings();
-    connect(qApp,&QApplication::focusChanged,this,[this](QWidget*,QWidget* focused) {
-        bool editing=false;
-        for(auto* p=focused;p;p=p->parentWidget()) if(qobject_cast<QLineEdit*>(p)||qobject_cast<QAbstractSpinBox*>(p)||qobject_cast<QComboBox*>(p)) {editing=true;break;}
-        for(auto* shortcut:findChildren<QShortcut*>())shortcut->setEnabled(!editing&&tabs_->currentIndex()==0);
-    });
-    connect(tabs_,&QTabWidget::currentChanged,this,[this]{for(auto* shortcut:findChildren<QShortcut*>())shortcut->setEnabled(tabs_->currentIndex()==0);});
+    setupShortcuts(settingsSections);
     connect(&timer_,&QTimer::timeout,this,[this]{update();});timer_.setTimerType(Qt::PreciseTimer);timer_.start(16);update();
 }
 Window::~Window() { engine_.stop(); }
@@ -311,7 +319,9 @@ void Window::applyKeyFill() {
 void Window::update() {
     auto s=engine_.snapshot();const bool busy=s.running||s.starting;session_->setEnabled(!busy);start_->setEnabled(!busy);stop_->setEnabled(busy);cut_->setEnabled(s.running&&!s.state.transitioning);auto_->setEnabled(cut_->isEnabled());dvePanel_->setEnabled(s.running&&!s.state.transitioning);
     keyFillPanel_->setEnabled(s.running&&!s.state.transitioning);
-    loadSettings_->setEnabled(!busy);
+    loadSettings_->setEnabled(!busy);headerStart_->setEnabled(!busy);headerStop_->setEnabled(busy);
+    sessionBadge_->setText(s.starting?"● 준비 중":!s.running?"● 정지":s.synthetic?"● 테스트 패턴":s.receiveOnly?"● 수신 확인":"● SDI 실행 중");
+    sessionBadge_->setStyleSheet(s.running?"background:#216455;color:white;padding:9px;border-radius:3px;font-weight:bold;":"background:#263444;color:#8fa3b9;padding:9px;border-radius:3px;");
     const auto& liveCg=s.state.program.keyFill;const auto& stagedCg=s.state.preview.keyFill;
     cgOn_->setEnabled(s.running&&stagedCg.fillSource!=stagedCg.keySource&&s.signal[stagedCg.fillSource]&&s.signal[stagedCg.keySource]);
     cgOff_->setEnabled(s.running&&liveCg.enabled);
@@ -386,7 +396,7 @@ void Window::update() {
         nextDiagnostics_=now+std::chrono::seconds(1);QJsonArray ports;
         for(int i=0;i<6;++i){const auto& io=s.io[i];ports.append(QJsonObject{{"slot",i},{"endpoint",ports_[i]->currentData().toString()},{"frames",double(io.frames)},{"dropped",double(io.dropped)},{"noSignal",double(io.noSignal)},{"audioFrames",double(io.audioFrames)},{"audioPeakDb",io.audioPeak},{"bufferedAudioFrames",int(io.bufferedAudioFrames)},{"timingRecoveries",double(io.timingRecoveries)},{"partialAudioWrites",double(io.audioPartialWrites)}});}
         QJsonObject report{{"time",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"running",s.running},{"receiveOnly",s.receiveOnly},{"muted",s.muted},{"pgmInput",s.state.program.background+1},{"pvwInput",s.state.preview.background+1},{"overruns",double(s.overruns)},{"audioUnderruns",double(s.audioUnderruns)},{"audioOverflowFrames",double(s.audioOverflowFrames)},{"renderMs",s.renderMs},{"ticks",double(s.ticks)},{"ports",ports},{"error",QString::fromStdString(s.error)}};
-        report.insert("version","0.7.5");report.insert("gpuPath",QString::fromStdString(s.adapter));
+        report.insert("version","0.8.0");report.insert("gpuPath",QString::fromStdString(s.adapter));
         report.insert("starting",s.starting);report.insert("mode",mode_->currentIndex()==1?"2160p59.94":"1080i29.97");
         report.insert("sourceMode",sourceMode_->currentIndex());report.insert("monitorInterval",monitorRate_->currentData().toInt());
         QJsonArray inputStatus;for(int i=0;i<4;++i)inputStatus.append(QJsonObject{{"input",i+1},{"signal",s.signal[i]},{"fps",s.inputFps[i]},{"audioBufferedFrames",int(s.audioBuffered[i])}});report.insert("inputs",inputStatus);
@@ -468,9 +478,13 @@ bool Window::verifyStableLayout() {
     }
     auto settle=[&]{for(int k=0;k<4;++k)QApplication::processEvents();};
     auto geometry=[&]{std::array<QRect,6> r;for(int i=0;i<6;++i)r[i]=QRect(monitors_[i]->mapTo(this,QPoint()),monitors_[i]->size());return r;};
-    bool stable=true,legacyExpanded=false;const int footerHeight=status_->height();
+    bool stable=true,legacyExpanded=false,consoleLayout=true;const int footerHeight=status_->height();
     for(int width:{1100,1480,1800}) {
         resize(width,940);status_->setText("READY");settle();auto before=geometry();
+        const auto side=QRect(operationPanel_->mapTo(this,QPoint()),operationPanel_->size());
+        consoleLayout&=before[5].right()<before[4].left()&&before[4].right()<side.left()
+            &&before[0].top()>before[5].bottom()&&before[3].right()<side.left()
+            &&side.right()<width&&effectsTabs_->count()==2;
         status_->setText(QString("SDI frame rate, adapter, counters and error details. ").repeated(12));settle();stable&=before==geometry();
         // Reproduce the former variable-height footer in the same layout.
         status_->setMinimumHeight(0);status_->setMaximumHeight(QWIDGETSIZE_MAX);status_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
@@ -485,6 +499,8 @@ bool Window::verifyStableLayout() {
     std::cout<<"{\"routing_in_settings\":"<<(routingMoved?"true":"false")<<"}\n";
     std::cout<<"{\"settings_round_trip\":"<<(settingsRoundTrip?"true":"false")<<"}\n";
     std::cout<<"{\"session_log_round_trip\":"<<(logRoundTrip?"true":"false")<<"}\n";
-    return stable&&legacyExpanded&&guideReady&&routingMoved&&settingsRoundTrip&&logRoundTrip;
+    const bool shortcutsPassed=verifyShortcuts();
+    std::cout<<"{\"console_layout\":"<<consoleLayout<<"}\n";
+    return stable&&legacyExpanded&&guideReady&&routingMoved&&settingsRoundTrip&&logRoundTrip&&shortcutsPassed&&consoleLayout;
 }
 }

@@ -13,6 +13,8 @@
 #include <QTabWidget>
 #include <QJsonObject>
 #include <QFile>
+#include <QShortcut>
+#include <QKeySequenceEdit>
 #include "portable_player.hpp"
 namespace sw {
 class Monitor:public QWidget {
@@ -47,6 +49,10 @@ private:
     std::array<QComboBox*,6> ports_{};
     QComboBox *mode_,*sourceMode_,*dveSource_;
     QPushButton *start_,*stop_,*refresh_,*cut_,*auto_;
+    QPushButton *headerStart_,*headerStop_;
+    QLabel *sessionBadge_,*shortcutHint_;
+    QWidget *videoArea_,*operationPanel_;
+    QTabWidget* effectsTabs_;
     QSpinBox* duration_;
     QCheckBox *dveEnabled_,*mute_;
     std::array<QDoubleSpinBox*,11> dveValues_{};
@@ -91,6 +97,19 @@ private:
     bool applySettings(const QJsonObject&);
     void saveSettings();
     void loadSettings();
+    static constexpr int shortcutCount=9;
+    using ShortcutKeys=std::array<QKeySequence,shortcutCount>;
+    std::array<QShortcut*,shortcutCount> shortcuts_{};
+    std::array<QKeySequenceEdit*,shortcutCount> shortcutEditors_{};
+    QLabel* shortcutStatus_=nullptr;
+    void setupShortcuts(QTabWidget*);
+    ShortcutKeys shortcutKeys() const;
+    bool validateShortcuts(const ShortcutKeys&,QString&) const;
+    bool decodeShortcuts(const QByteArray&,ShortcutKeys&,QString&) const;
+    QByteArray encodeShortcuts(const ShortcutKeys&) const;
+    void applyShortcuts(const ShortcutKeys&);
+    void refreshShortcutAvailability();
+    bool verifyShortcuts();
     QCheckBox* logEnabled_;
     QLabel* logStatus_;
     QFile sessionLog_;
