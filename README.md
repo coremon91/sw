@@ -1,6 +1,8 @@
 # SW — Software Video Switcher
 
-Vizrt TriCaster의 제작 흐름을 참고하는 **Windows C++20 / Qt 6 / Direct3D 11 + CUDA** 소프트웨어 비디오 스위처입니다. 현재는 실제 영상 합성 엔진과 제조사 카드 I/O 어댑터를 포함하는 **0.7.2 개발 버전**입니다.
+통합 관리 및 직접 빌드: [쉬운 빌드 설명서](docs/22-build-step-by-step.ko.md). 기본 의존성은 이 저장소의 .deps, .tools, vendor-sdk를 사용합니다. 이전 버전 폴더에 의존하지 않습니다.
+
+Vizrt TriCaster의 제작 흐름을 참고하는 **Windows C++20 / Qt 6 / Direct3D 11 + CUDA** 소프트웨어 비디오 스위처입니다. 현재는 실제 영상 합성 엔진과 제조사 카드 I/O 어댑터를 포함하는 **0.7.5 계측 후보 버전(실기 검증 대기)**입니다.
 
 ## 설정 저장과 미리보기 설정 정리 (0.7.2)
 

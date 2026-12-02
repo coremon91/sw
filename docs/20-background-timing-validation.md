@@ -38,3 +38,10 @@ Release compilation succeeded. Core, media fixture, media and routing tests pass
 Windows App Control blocked the new timing_metrics test executable and the packaged GUI executable. CUDA transfer, D3D11 transfer and CG GPU tests could not start; Code Integrity events 3033/3077 confirmed signing/policy rejection. No security policy was changed and no alternate launch was attempted after the rejection.
 Consequently GUI self-test and ALL FOUR live window-state tests for 0.7.5 are pending. It must not be represented as a verified upgrade or replace the running 0.7.4 deployment.
 Candidate package: dist/SW-0.7.5. Source is kept on codex/timing-metrics-075; main remains the verified 0.7.4 revision. The application/control-policy administrator must approve an appropriate signed/allowed build before these tests can continue.
+
+## 2026-12-02 consolidated build validation
+The project now builds from project/ with Qt, FFmpeg, CUDA, CMake and AJA SDK inside .deps/, .tools/ and vendor-sdk/. Fresh CMake configuration confirmed all these dependency paths are internal; Visual Studio/Windows SDK and installed DeckLink API remain system dependencies.
+Both compile-only and the full scripts/build.ps1 workflow succeeded. All 8 CTests (including timing_metrics) and the packaged GUI self-test passed on this date. No security policy was changed. The prior October App Control rejection was not reproduced in this build.
+Packaging created a new timestamped 0.7.5 folder, retaining previous distributions. Hashes of all 15 existing distribution executables matched the pre-move inventory.
+Version update script was tested on isolated copied source files: 0.8.0 labels and resource version updated, while real source remained 0.7.5.
+Four live SDI window-state tests were NOT run in this file-consolidation task. 0.7.5 remains a live-validation candidate; 0.8 shortcuts are not implemented.

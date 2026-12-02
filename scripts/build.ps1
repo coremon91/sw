@@ -1,7 +1,7 @@
-param([string]$QtRoot = '', [switch]$NoAja, [string]$FFmpegRoot = '', [string]$DependencyRoot = '')
+﻿param([string]$QtRoot = '', [switch]$NoAja, [string]$FFmpegRoot = '', [string]$DependencyRoot = '', [switch]$CheckOnly, [switch]$CompileOnly)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-if (-not $DependencyRoot) { $DependencyRoot = Join-Path (Split-Path -Parent $projectRoot) 'SW' }
+if (-not $DependencyRoot) { $DependencyRoot = $projectRoot }
 if (-not $QtRoot) { $QtRoot = Join-Path $DependencyRoot '.deps/Qt/6.8.3/msvc2022_64' }
 if (-not $FFmpegRoot) { $FFmpegRoot = Join-Path $DependencyRoot '.deps/ffmpeg' }
 $ajaRoot = Join-Path $DependencyRoot 'vendor-sdk/aja'
@@ -10,47 +10,68 @@ if (-not (Test-Path $cmake)) { $cmake = (Get-Command cmake -ErrorAction Stop).So
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
 if (-not $vs) { throw 'Install the Visual Studio Desktop development with C++ workload.' }
+$versionMatch = [regex]::Match([IO.File]::ReadAllText((Join-Path $projectRoot 'CMakeLists.txt')), 'project\(SW VERSION (\d+\.\d+\.\d+)')
+if (-not $versionMatch.Success) { throw 'Project version not found.' }
+$version = $versionMatch.Groups[1].Value
+$buildDir = Join-Path $projectRoot "build/$version"
+$packageDir = Join-Path $projectRoot ("dist/SW-" + $version + "-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$cudaRoot = Join-Path $DependencyRoot '.deps/cuda/nvidia/cuda_runtime'
+$cudaLicense = Join-Path $DependencyRoot '.deps/cuda/nvidia_cuda_runtime_cu12-12.9.79.dist-info/licenses/License.txt'
+$ctest = Join-Path (Split-Path $cmake) 'ctest.exe'
+$qtDeploy = Join-Path $QtRoot 'bin/windeployqt.exe'
+$qtLicenses = Join-Path $QtRoot 'LICENSES'
+if (-not (Test-Path $qtLicenses)) { $qtLicenses = Join-Path $DependencyRoot '.deps/Qt/licenses' }
+$required = @($cmake,$ctest,$qtDeploy,$qtLicenses,$cudaLicense,
+    (Join-Path $QtRoot 'lib/cmake/Qt6/Qt6Config.cmake'),
+    (Join-Path $FFmpegRoot 'include/libavcodec/avcodec.h'),
+    (Join-Path $cudaRoot 'lib/x64/cudart.lib'),
+    (Join-Path $cudaRoot 'include/cuda_runtime_api.h'),
+    (Join-Path $cudaRoot 'bin/cudart64_12.dll'),
+    'C:/Program Files/Blackmagic Design/Blackmagic Desktop Video/DeckLinkAPI64.dll')
+if (-not $NoAja) { $required += (Join-Path $ajaRoot 'CMakeLists.txt'); $required += (Join-Path $ajaRoot 'LICENSE') }
+foreach ($path in $required) { if (-not (Test-Path -LiteralPath $path)) { throw "Required file/folder missing: $path" } }
+Write-Host "Project: $projectRoot"
+Write-Host "Version: $version"
+Write-Host "Dependencies: $DependencyRoot"
+Write-Host "Build: $buildDir"
+Write-Host "Package: $packageDir"
+if ($CheckOnly) { Write-Host 'Dependency check passed. No build performed.'; return }
 $major = [int]($vs.installationVersion.Split('.')[0])
 $generator = if ($major -ge 18) { 'Visual Studio 18 2026' } else { 'Visual Studio 17 2022' }
 Push-Location $projectRoot
 try {
     $ajaOption = if ($NoAja) { 'OFF' } else { 'ON' }
-    & $cmake -S . -B build -G $generator -A x64 "-DCMAKE_PREFIX_PATH=$QtRoot" "-DSW_WITH_AJA=$ajaOption" "-DSW_AJA_ROOT=$ajaRoot" "-DSW_FFMPEG_ROOT=$FFmpegRoot"
+    & $cmake -S . -B "$buildDir" -G $generator -A x64 "-DCMAKE_PREFIX_PATH=$QtRoot" "-DSW_WITH_AJA=$ajaOption" "-DSW_AJA_ROOT=$ajaRoot" "-DSW_FFMPEG_ROOT=$FFmpegRoot" "-DSW_CUDA_ROOT=$cudaRoot"
     if ($LASTEXITCODE) { throw 'Configuration failed.' }
-    & $cmake --build build --config Release --parallel 8
+    & $cmake --build "$buildDir" --config Release --parallel 8
     if ($LASTEXITCODE) { throw 'Build failed.' }
-    & (Join-Path (Split-Path $cmake) 'ctest.exe') --test-dir build -C Release --output-on-failure
+    if ($CompileOnly) { Write-Host 'Compilation finished. Tests and deployment NOT performed.'; return }
+    & $ctest --test-dir "$buildDir" -C Release --output-on-failure
     if ($LASTEXITCODE) { throw 'Tests failed.' }
-    & $cmake --install build --config Release --prefix dist/SW
+    if (Test-Path -LiteralPath $packageDir) { throw 'Package already exists; refusing to overwrite.' }
+    & $cmake --install "$buildDir" --config Release --prefix "$packageDir"
     if ($LASTEXITCODE) { throw 'Packaging failed.' }
     $env:VCINSTALLDIR = Join-Path $vs.installationPath 'VC/'
     $env:VSINSTALLDIR = $vs.installationPath
-    & (Join-Path $QtRoot bin/windeployqt.exe) --release --no-translations --no-compiler-runtime dist/SW/sw_switcher.exe
+    & $qtDeploy --release --no-translations --no-compiler-runtime (Join-Path $packageDir 'sw_switcher.exe')
     if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
-    New-Item -ItemType Directory -Path dist/SW/licenses -Force | Out-Null
-    Copy-Item -LiteralPath THIRD_PARTY_NOTICES.md -Destination dist/SW/licenses/
-    if (-not $NoAja) { Copy-Item -LiteralPath (Join-Path $ajaRoot 'LICENSE') -Destination dist/SW/licenses/AJA-MIT.txt }
-    Copy-Item -LiteralPath '.deps/cuda/nvidia_cuda_runtime_cu12-12.9.79.dist-info/licenses/License.txt' -Destination dist/SW/licenses/NVIDIA-CUDA.txt
-    $qtLicenses = Join-Path $QtRoot 'LICENSES'
-    if (Test-Path $qtLicenses) { Copy-Item -LiteralPath $qtLicenses -Destination dist/SW/licenses/Qt -Recurse -Force }
-    elseif (Test-Path (Join-Path $DependencyRoot '.deps/Qt/licenses')) { Copy-Item -LiteralPath (Join-Path $DependencyRoot '.deps/Qt/licenses') -Destination dist/SW/licenses/Qt -Recurse -Force }
-    else { throw 'Qt license files missing. Run scripts/bootstrap.ps1 or provide QtRoot/LICENSES.' }
-    Copy-Item -LiteralPath docs/03-implementation.ko.md -Destination dist/SW/사용안내.md
-    Copy-Item -LiteralPath docs/10-cg-keyfill.ko.md -Destination dist/SW/CG-KeyFill-사용안내.md
-    Copy-Item -LiteralPath docs/11-free-routing.ko.md -Destination dist/SW/입출력선택-사용안내.md
-    Copy-Item -LiteralPath docs/17-settings-guide.ko.md -Destination dist/SW/0.7-설정-GUIDE.md
-    Copy-Item -LiteralPath docs/16-independent-cg.ko.md -Destination dist/SW/0.6-독립CG-사용안내.md
-    Copy-Item -LiteralPath docs/15-td-operation-roadmap.ko.md -Destination dist/SW/TD-운용-개선목록.md
-    Copy-Item -LiteralPath docs/13-preview-refresh.ko.md -Destination dist/SW/0.5-미리보기-사용안내.md
-    Copy-Item -LiteralPath docs/12-cuda-transfer.ko.md -Destination dist/SW/0.4-CUDA-사용안내.md
-    Copy-Item -LiteralPath scripts/SW-0.7-CUDA.cmd,scripts/SW-0.7-D3D11.cmd -Destination dist/SW/
-    Copy-Item -LiteralPath scripts/UHD-loopback.cmd -Destination dist/SW/
-    Copy-Item -LiteralPath scripts/DeckLink-receive.cmd -Destination dist/SW/
-    Copy-Item -LiteralPath scripts/KONA-receive.cmd -Destination dist/SW/
-    Copy-Item -LiteralPath docs/06-receiver-jitter.ko.md -Destination dist/SW/수신시험안내.md
-    Copy-Item -LiteralPath docs/07-audio-validation.ko.md -Destination dist/SW/오디오시험안내.md
-    Copy-Item -LiteralPath docs/08-internal-player.ko.md -Destination dist/SW/내장플레이어안내.md
-    Copy-Item -LiteralPath docs/09-original-player-tab.ko.md -Destination dist/SW/플레이어탭안내.md
-    if(Test-Path (Join-Path $FFmpegRoot 'BUILD-INFO.txt')) { Copy-Item -LiteralPath (Join-Path $FFmpegRoot 'BUILD-INFO.txt') -Destination dist/SW/licenses/FFmpeg-BUILD-INFO.txt }
-    Write-Host 'Ready: dist/SW/sw_switcher.exe (requires installed Visual C++ x64 runtime and card drivers).'
+    $licenseDir = Join-Path $packageDir 'licenses'
+    New-Item -ItemType Directory -Path $licenseDir -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.md') -Destination $licenseDir
+    if (-not $NoAja) { Copy-Item -LiteralPath (Join-Path $ajaRoot 'LICENSE') -Destination (Join-Path $licenseDir 'AJA-MIT.txt') }
+    Copy-Item -LiteralPath $cudaLicense -Destination (Join-Path $licenseDir 'NVIDIA-CUDA.txt')
+    Copy-Item -LiteralPath $qtLicenses -Destination (Join-Path $licenseDir 'Qt') -Recurse
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination (Join-Path $packageDir 'docs') -Recurse
+    foreach ($name in @('DeckLink-receive.cmd','KONA-receive.cmd','UHD-loopback.cmd')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageDir
+    }
+    if (Test-Path (Join-Path $FFmpegRoot 'BUILD-INFO.txt')) {
+        Copy-Item -LiteralPath (Join-Path $FFmpegRoot 'BUILD-INFO.txt') -Destination (Join-Path $licenseDir 'FFmpeg-BUILD-INFO.txt')
+    }
+    $guiTest = Start-Process -FilePath (Join-Path $packageDir 'sw_switcher.exe') -ArgumentList '--self-test-layout' -WindowStyle Hidden -PassThru
+    if (-not $guiTest.WaitForExit(60000)) { $guiTest.Kill(); throw 'GUI self-test timed out.' }
+    if ($guiTest.ExitCode -ne 0) { throw "GUI self-test failed: $($guiTest.ExitCode)" }
+    [IO.File]::WriteAllText((Join-Path $projectRoot 'dist/last-successful-build.txt'), $packageDir, [Text.UTF8Encoding]::new($false))
+    Write-Host "Ready: $packageDir/sw_switcher.exe"
+    Write-Host 'Automated checks passed. Four live SDI window-state checks are still required.'
 } finally { Pop-Location }
