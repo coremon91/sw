@@ -115,6 +115,10 @@ private:
     QFile sessionLog_;
     QString logDirectory_,lastLogPath_;
     bool logFailed_=false;
+    uint64_t baselineMisses_=0,lastMisses_=0,recentMisses_=0;
+    std::array<uint64_t,6> baselineDrops_{},lastDrops_{},recentDrops_{};
+    std::chrono::steady_clock::time_point nextCounterSample_{};
+    QLabel* diagnosticsSummary_=nullptr;
     void recordLog(QJsonObject report);
 };
 }

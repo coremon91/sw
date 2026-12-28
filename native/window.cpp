@@ -50,7 +50,7 @@ void Monitor::paintEvent(QPaintEvent*) {
     p.setFont(QFont("Segoe UI",9,QFont::DemiBold));p.drawText(12,21,title_);p.drawText(QRect(65,3,width()-76,26),Qt::AlignRight|Qt::AlignVCenter,status_);
 }
 Window::Window(int receiver) {
-    setWindowTitle("SW 0.8.0 CUDA / CG / Free Routing — Software Video Switcher");resize(1480,940);
+    setWindowTitle("SW 0.8.1 CUDA / CG / Free Routing — Software Video Switcher");resize(1480,940);
     setStyleSheet(R"(QMainWindow,QWidget{background:#111820;color:#dce3ec;font-family:'Segoe UI';font-size:12px;}QGroupBox{border:1px solid #303e4e;border-radius:6px;margin-top:18px;padding:10px;}QGroupBox::title{subcontrol-origin:margin;left:10px;color:#8fa3b9;}QPushButton{background:#263444;border:1px solid #3d5064;padding:9px 14px;border-radius:4px;font-weight:600;}QPushButton:hover{background:#354960;}QPushButton:disabled{color:#627084;background:#1a242f;}QComboBox,QSpinBox,QDoubleSpinBox{background:#1b2835;border:1px solid #3d5064;border-radius:3px;padding:5px;}QLabel#headline{font-size:23px;font-weight:700;}QCheckBox{spacing:8px;}QScrollArea{border:0;}QTabWidget::pane{border:1px solid #303e4e;}QTabBar::tab{background:#18232e;color:#8fa3b9;padding:8px 16px;border:1px solid #303e4e;}QTabBar::tab:selected{background:#263444;color:#dce3ec;border-top:2px solid #4ed2a0;})");
     tabs_=new QTabWidget;setCentralWidget(tabs_);
     auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);tabs_->addTab(scroll,"스위처");
@@ -61,7 +61,7 @@ Window::Window(int receiver) {
     connect(playerMode_,qOverload<int>(&QComboBox::currentIndexChanged),playerStack,&QStackedWidget::setCurrentIndex);
     auto* root=new QWidget;scroll->setWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(16,10,16,10);layout->setSpacing(8);
     auto* header=new QHBoxLayout;auto* title=new QLabel("SW   /   VIDEO SWITCHER");title->setObjectName("headline");header->addWidget(title);sessionBadge_=new QLabel("● 정지");sessionBadge_->setMinimumWidth(100);sessionBadge_->setAlignment(Qt::AlignCenter);header->addWidget(sessionBadge_);header->addStretch();
-    auto* version=new QLabel("개발 버전 0.8.0 · D3D11 / CUDA");version->setStyleSheet("color:#8fa3b9;font-size:11px;");
+    auto* version=new QLabel("개발 버전 0.8.1 · D3D11 / CUDA");version->setStyleSheet("color:#8fa3b9;font-size:11px;");
     version->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);header->addWidget(version,1);
     headerStart_=new QPushButton("▶ 세션 시작");headerStop_=new QPushButton("■ 정지");header->addWidget(headerStart_);header->addWidget(headerStop_);
     auto* playerLink=new QPushButton("플레이어");header->addWidget(playerLink);
@@ -89,6 +89,21 @@ Window::Window(int receiver) {
     auto* routingScroll=new QScrollArea;routingScroll->setWidgetResizable(true);
     auto* routingPage=new QWidget;auto* routingLayout=new QVBoxLayout(routingPage);routingScroll->setWidget(routingPage);
     settingsSections->addTab(routingScroll,"입출력 라우팅");
+    auto* diagnosticsPage=new QWidget;
+    auto* diagnosticsLayout=new QVBoxLayout(diagnosticsPage);
+    diagnosticsSummary_=new QLabel;diagnosticsSummary_->setWordWrap(true);
+    diagnosticsSummary_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* resetCounters=new QPushButton("표시 카운터 초기화");
+    diagnosticsLayout->addWidget(diagnosticsSummary_);
+    diagnosticsLayout->addWidget(resetCounters,0,Qt::AlignLeft);
+    diagnosticsLayout->addStretch();
+    settingsSections->addTab(diagnosticsPage,"진단");
+    connect(resetCounters,&QPushButton::clicked,this,[this] {
+        const auto s=engine_.snapshot();
+        baselineMisses_=lastMisses_=s.overruns;recentMisses_=0;
+        for(int i=0;i<6;++i)baselineDrops_[i]=lastDrops_[i]=s.io[i].dropped;
+        recentDrops_={};nextControls_={};update();
+    });
     auto* guidePage=new QWidget;auto* settingsLayout=new QVBoxLayout(guidePage);settingsSections->addTab(guidePage,"사용 가이드");
     settingsLayout->setContentsMargins(20,14,20,14);
     auto* settingsTitle=new QLabel("설정 및 운용 GUIDE");settingsTitle->setObjectName("headline");settingsLayout->addWidget(settingsTitle);
@@ -286,7 +301,10 @@ void Window::startSession() {
             if(e==devices_.end()) throw std::runtime_error("Selected port is no longer available. Refresh devices and select again.");
             if(i<4)c.inputs[i]=*e;else c.outputs[i-4]=*e;
         }
-        engine_.setMuted(mute_->isChecked());engine_.start(c);lastMonitorFrames_=0;nextControls_={};update();
+        engine_.setMuted(mute_->isChecked());engine_.start(c);
+        baselineMisses_=lastMisses_=recentMisses_=0;
+        baselineDrops_={};lastDrops_={};recentDrops_={};nextCounterSample_={};
+        lastMonitorFrames_=0;nextControls_={};update();
     } catch(const std::exception& e) { QMessageBox::warning(this,"SW · 세션 시작 실패",QString::fromUtf8(e.what())); }
 }
 void Window::startDemo() { sourceMode_->setCurrentIndex(0);startSession(); }
@@ -386,7 +404,30 @@ void Window::update() {
             .arg(sourceMode_->currentIndex()==3?"KONA 5":"DeckLink").arg(QString::fromStdString(Format::of(mode_->currentIndex()?Mode::Uhd:Mode::Hd).label())).arg(frames).arg(s.monitorFps,0,'f',1).arg(dropped+noSignal).arg(skipped).arg(s.overruns);
     }
     previewFps_->setText(s.running?QString("실제 %1 fps").arg(s.monitorFps,0,'f',1):"정지 · 목표 갱신 속도 선택");
-    if(!s.receiveOnly)status+=QString("  |  %1 ms  ·  마감 초과(누적) %2  ·  I/O 드롭 %3  ·  오디오 부족 %4").arg(s.renderMs,0,'f',1).arg(s.overruns).arg(dropped).arg(s.audioUnderruns);
+    if(now>=nextCounterSample_) {
+        nextCounterSample_=now+std::chrono::seconds(1);
+        recentMisses_=s.overruns-lastMisses_;lastMisses_=s.overruns;
+        for(int i=0;i<6;++i) {
+            recentDrops_[i]=s.io[i].dropped-lastDrops_[i];
+            lastDrops_[i]=s.io[i].dropped;
+        }
+    }
+    uint64_t shownDrops=0,recentDropTotal=0;
+    QString detail=QString("마감 초과 %1 (+%2) · 세션 분류: 시작 지연 %3 / 처리 초과 %4 / 둘 다 %5")
+        .arg(s.overruns-baselineMisses_).arg(recentMisses_).arg(s.misses.startLate).arg(s.misses.workLong).arg(s.misses.both);
+    detail+=QString("\n최근 주기 (ms) — 시작 지연 %1 / 처리 %2 / 합성 명령 %3 / 업로드 %4 / 출력 전송·대기 %5 / 미리보기 %6")
+        .arg(s.wakeTiming.lastMs,0,'f',2).arg(s.renderMs,0,'f',2).arg(s.compose.lastMs,0,'f',2)
+        .arg(s.upload.lastMs,0,'f',2).arg(s.download.lastMs,0,'f',2).arg(s.monitor.lastMs,0,'f',2);
+    for(int i=0;i<6;++i) {
+        const auto& io=s.io[i];
+        const auto count=io.dropped-baselineDrops_[i];
+        shownDrops+=count;recentDropTotal+=recentDrops_[i];
+        detail+=QString("\n%1 드롭 %2 (+%3) · 무신호 %4\n  세션 원인: 입력 풀 %5 / 출력 버퍼 %6 / AJA 대기열 %7 / AJA 카드 %8 / DeckLink 완료 %9 / 플레이어 %10")
+            .arg(i<4?QString("IN %1").arg(i+1):QString(i==4?"PGM":"PVW")).arg(count).arg(recentDrops_[i]).arg(io.noSignal)
+            .arg(io.inputPool).arg(io.outputBusy).arg(io.ajaQueue).arg(io.ajaHardware).arg(io.deckCompletion).arg(io.mediaEmpty);
+    }
+    if(diagnosticsSummary_->isVisible())diagnosticsSummary_->setText(detail);
+    if(!s.receiveOnly)status+=QString("  |  %1 ms  ·  마감 초과 %2 (+%5)  ·  I/O 드롭 %3 (+%6)  ·  오디오 부족 %4").arg(s.renderMs,0,'f',1).arg(s.overruns-baselineMisses_).arg(shownDrops).arg(s.audioUnderruns).arg(recentMisses_).arg(recentDropTotal);
     if(!s.adapter.empty())status+="  |  "+QString::fromStdString(s.adapter);
     if(!s.error.empty())status="세션 오류: "+QString::fromStdString(s.error);
     status_->setText(status);status_->setStyleSheet(s.error.empty()?"color:#93a5b8;":"color:#ff929a;");
@@ -394,9 +435,10 @@ void Window::update() {
     if((!diagnosticsPath_.isEmpty()||sessionLog_.isOpen()||(logEnabled_->isChecked()&&busy))
         &&(now>=nextDiagnostics_||(sessionLog_.isOpen()&&(!busy||!logEnabled_->isChecked())))) {
         nextDiagnostics_=now+std::chrono::seconds(1);QJsonArray ports;
-        for(int i=0;i<6;++i){const auto& io=s.io[i];ports.append(QJsonObject{{"slot",i},{"endpoint",ports_[i]->currentData().toString()},{"frames",double(io.frames)},{"dropped",double(io.dropped)},{"noSignal",double(io.noSignal)},{"audioFrames",double(io.audioFrames)},{"audioPeakDb",io.audioPeak},{"bufferedAudioFrames",int(io.bufferedAudioFrames)},{"timingRecoveries",double(io.timingRecoveries)},{"partialAudioWrites",double(io.audioPartialWrites)}});}
+        for(int i=0;i<6;++i){const auto& io=s.io[i];ports.append(QJsonObject{{"slot",i},{"endpoint",ports_[i]->currentData().toString()},{"frames",double(io.frames)},{"dropped",double(io.dropped)},
+            {"inputPool",double(io.inputPool)},{"outputBusy",double(io.outputBusy)},{"ajaQueue",double(io.ajaQueue)},{"ajaHardware",double(io.ajaHardware)},{"deckCompletion",double(io.deckCompletion)},{"mediaEmpty",double(io.mediaEmpty)},{"noSignal",double(io.noSignal)},{"audioFrames",double(io.audioFrames)},{"audioPeakDb",io.audioPeak},{"bufferedAudioFrames",int(io.bufferedAudioFrames)},{"timingRecoveries",double(io.timingRecoveries)},{"partialAudioWrites",double(io.audioPartialWrites)}});}
         QJsonObject report{{"time",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"running",s.running},{"receiveOnly",s.receiveOnly},{"muted",s.muted},{"pgmInput",s.state.program.background+1},{"pvwInput",s.state.preview.background+1},{"overruns",double(s.overruns)},{"audioUnderruns",double(s.audioUnderruns)},{"audioOverflowFrames",double(s.audioOverflowFrames)},{"renderMs",s.renderMs},{"ticks",double(s.ticks)},{"ports",ports},{"error",QString::fromStdString(s.error)}};
-        report.insert("version","0.8.0");report.insert("gpuPath",QString::fromStdString(s.adapter));
+        report.insert("version","0.8.1");report.insert("gpuPath",QString::fromStdString(s.adapter));
         report.insert("starting",s.starting);report.insert("mode",mode_->currentIndex()==1?"2160p59.94":"1080i29.97");
         report.insert("sourceMode",sourceMode_->currentIndex());report.insert("monitorInterval",monitorRate_->currentData().toInt());
         QJsonArray inputStatus;for(int i=0;i<4;++i)inputStatus.append(QJsonObject{{"input",i+1},{"signal",s.signal[i]},{"fps",s.inputFps[i]},{"audioBufferedFrames",int(s.audioBuffered[i])}});report.insert("inputs",inputStatus);
@@ -404,6 +446,19 @@ void Window::update() {
         report.insert("monitorFps",s.monitorFps);report.insert("monitorFrames",double(s.monitorFrames));
         auto timingJson=[](const TimingMetric& t){return QJsonObject{{"lastMs",t.lastMs},{"totalMs",t.totalMs},{"maxMs",t.maxMs},{"samples",double(t.samples)},{"over1Ms",double(t.over1Ms)}};};
         report.insert("wakeTiming",timingJson(s.wakeTiming));report.insert("renderTiming",timingJson(s.renderTiming));
+        report.insert("deadlineCauses",QJsonObject{{"startLate",double(s.misses.startLate)},{"workLong",double(s.misses.workLong)},{"both",double(s.misses.both)}});
+        report.insert("gpuStages",QJsonObject{{"upload",timingJson(s.upload)},{"composeSubmit",timingJson(s.compose)},{"outputTransfer",timingJson(s.download)},{"monitor",timingJson(s.monitor)},{"outputWork",timingJson(s.output)}});
+        QJsonArray events;
+        for(const auto& event:engine_.takeFaults()) {
+            QJsonArray dropDelta;
+            for(auto value:event.drops)dropDelta.append(double(value));
+            events.append(QJsonObject{{"utcMs",double(event.utcMs)},{"tick",double(event.tick)},{"wakeMs",event.wake},
+                {"workMs",event.work},{"lateMs",event.late},{"sourceMs",event.source},{"outputMs",event.output},
+                {"uploadMs",event.stages.upload},{"composeSubmitMs",event.stages.compose},{"outputTransferMs",event.stages.download},
+                {"monitorMs",event.stages.monitor},{"drops",dropDelta}});
+        }
+        report.insert("faultEvents",events);report.insert("lostFaultEvents",double(s.lostEvents));
+        report.insert("windowActive",isActiveWindow());report.insert("windowMinimized",isMinimized());
         QJsonArray selections,cgArrival;
         for(int i=0;i<4;++i){const auto& m=s.inputSelection[i];selections.append(QJsonObject{{"input",i+1},{"valid",m.valid},{"sequence",double(m.sequence)},{"samples",double(m.samples)},{"repeats",double(m.repeats)},{"skipped",double(m.skipped)},{"resets",double(m.resets)},{"ageMs",m.ageMs}});}
         for(int i=0;i<2;++i){auto t=timingJson(s.cgArrivalTiming[i]);t.insert("bus",i==0?"PGM":"PVW");t.insert("valid",s.cgArrivalValid[i]);cgArrival.append(t);}

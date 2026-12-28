@@ -18,7 +18,17 @@ struct Configuration {
     std::array<Endpoint,4> inputs;
     std::array<Endpoint,2> outputs;
 };
+struct FaultSample {
+    uint64_t tick=0;
+    double wake=0,work=0,late=0,source=0,output=0;
+    GpuStages stages;
+    std::array<uint64_t,6> drops{};
+    int64_t utcMs=0;
+};
 struct Snapshot {
+    DeadlineCounts misses;
+    TimingMetric upload,compose,download,monitor,output;
+    uint64_t lostEvents=0;
     MediaStatus media;
     bool running=false, starting=false, synthetic=true;
     bool receiveOnly=false;
@@ -56,6 +66,7 @@ public:
     void start(Configuration);
     void stop();
     Snapshot snapshot() const;
+    std::deque<FaultSample> takeFaults();
     void selectPreview(int);
     void setDve(Dve);
     void setKeyFill(KeyFill);
@@ -77,5 +88,6 @@ private:
     Format format_;
     Switcher switcher_;
     Snapshot snapshot_;
+    std::deque<FaultSample> faults_;
 };
 }

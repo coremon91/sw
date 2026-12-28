@@ -231,6 +231,10 @@ void GpuCompositor::initialize(Format format,bool pipelined) {
 }
 GpuResult GpuCompositor::render(const std::array<FramePtr,4>& frames,const RenderState& state,uint64_t tick,bool showMonitors,bool produceOutputs,unsigned outputMask) {
     auto& g=*impl_;GpuResult result;
+    // Host time at API boundaries, including stalls. No extra GPU synchronization.
+    auto mark=std::chrono::steady_clock::now();
+    auto lap=[&] {auto now=std::chrono::steady_clock::now();
+        double ms=std::chrono::duration<double,std::milli>(now-mark).count();mark=now;return ms;};
     const int field=g.format.interlaced?int(tick%2):0;
     outputMask=produceOutputs?(outputMask&3u):0u;
     std::vector<CudaCopy> uploads;
@@ -250,6 +254,7 @@ GpuResult GpuCompositor::render(const std::array<FramePtr,4>& frames,const Rende
         g.held[i]=frames[i];
     }
     if(g.cuda) {g.context->Flush();g.cuda->upload(uploads);}
+    result.stages.upload=lap();
     for(int i=0;i<4;++i) {
         const auto& f=g.held[i];
         g.p.sourceInfo[i][0]=float(f?f->format.width:1920);g.p.sourceInfo[i][1]=float(f?f->format.height:1080);
@@ -260,6 +265,7 @@ GpuResult GpuCompositor::render(const std::array<FramePtr,4>& frames,const Rende
     g.context->PSSetShaderResources(0,4,inputViews);
     g.p.options[1]=float(tick%2);g.p.options[2]=g.format.interlaced?1.f:0.f;
     g.p.options[3]=0;
+    result.stages.compose+=lap();
     if(g.cuda&&g.cudaPending&&(!g.format.interlaced||field==1)) {
         g.cuda->wait();
         for(int out=0;out<2;++out) {
@@ -268,6 +274,7 @@ GpuResult GpuCompositor::render(const std::array<FramePtr,4>& frames,const Rende
         }
         result.outputState=g.pendingCudaState;g.cudaPending=false;
     }
+    result.stages.download+=lap();
     if(outputMask)for(int out=0;out<2;++out) {
         if(!(outputMask&(1u<<out)))continue;
         const bool mix=out==0&&state.transitioning;
@@ -279,13 +286,15 @@ GpuResult GpuCompositor::render(const std::array<FramePtr,4>& frames,const Rende
         g.draw(g.packed[out],g.pack.Get());g.context->PSSetShaderResources(4,1,&empty);
         if(!g.format.interlaced||field==1) {
             if(g.cuda)continue;
-            if(g.pipelined) {g.context->CopyResource(g.readbacks[out][g.completed%3].Get(),g.packed[out].texture.Get());continue;}
+            result.stages.compose+=lap();
+            if(g.pipelined) {g.context->CopyResource(g.readbacks[out][g.completed%3].Get(),g.packed[out].texture.Get());result.stages.download+=lap();continue;}
             auto f=g.outputPool.acquire(g.format);
             if(!f) throw std::runtime_error("Output frame pool exhausted; outputs are retaining frames.");
             g.read(g.packed[out],f->data.data(),f->stride);f->sequence=tick/g.format.ticksPerFrame();
-            f->captured=std::chrono::steady_clock::now(); result.output[out]=f;
+            f->captured=std::chrono::steady_clock::now(); result.output[out]=f;result.stages.download+=lap();
         }
     }
+    result.stages.compose+=lap();
     if(!g.cuda)result.outputState=state;
     if(g.cuda&&outputMask&&(!g.format.interlaced||field==1)) {
         std::vector<CudaCopy> downloads;
@@ -314,6 +323,7 @@ GpuResult GpuCompositor::render(const std::array<FramePtr,4>& frames,const Rende
         }
         g.previousState=state;++g.completed;
     }
+    result.stages.download+=lap();
     if(showMonitors) {
       g.p.options[3]=1;
       for(int i=0;i<6;++i) {
@@ -333,6 +343,7 @@ GpuResult GpuCompositor::render(const std::array<FramePtr,4>& frames,const Rende
       }
       if(g.pipelined) {g.monitor.staging.Swap(g.previousMonitor);g.monitorReady=true;g.context->Flush();}
     }
+    result.stages.monitor=lap();
     return result;
 }
 }

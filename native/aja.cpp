@@ -181,7 +181,7 @@ public:
     bool submit(FramePtr frame) {
         std::lock_guard lock(mutex);
         if(!running) return false;
-        if(queue.size()>=2) { ++counters.dropped;return false; }
+        if(queue.size()>=2) { ++counters.ajaQueue;++counters.dropped;return false; }
         queue.push_back(std::move(frame));return true;
     }
     void run() noexcept {
@@ -192,7 +192,10 @@ public:
                 AUTOCIRCULATE_STATUS status;
                 { std::lock_guard lock(board->mutex);ajaCheck(board->card.AutoCirculateGetStatus(channel,status),"read AutoCirculate status"); }
                 const uint64_t hardwareDrops=status.GetDroppedFrameCount();
-                { std::lock_guard lock(mutex);if(hardwareDrops>=lastHardwareDrops)counters.dropped+=hardwareDrops-lastHardwareDrops; }lastHardwareDrops=hardwareDrops;
+                { std::lock_guard lock(mutex);if(hardwareDrops>=lastHardwareDrops) {
+                    const auto delta=hardwareDrops-lastHardwareDrops;
+                    counters.ajaHardware+=delta;counters.dropped+=delta;
+                } }lastHardwareDrops=hardwareDrops;
                 if(capture) {
                     if(!status.HasAvailableInputFrame()) { std::this_thread::sleep_for(std::chrono::milliseconds(2));continue; }
                     bool validInput=false;
@@ -204,7 +207,7 @@ public:
                         std::lock_guard lock(mutex);++counters.noSignal;counters.audioPeak=-120.;continue;
                     }
                     auto frame=pool.acquire(format);
-                    if(!frame) { std::lock_guard lock(mutex);++counters.dropped;std::this_thread::yield();continue; }
+                    if(!frame) { std::lock_guard lock(mutex);++counters.inputPool;++counters.dropped;std::this_thread::yield();continue; }
                     AUTOCIRCULATE_TRANSFER transfer;
                     transfer.SetVideoBuffer(reinterpret_cast<ULWord*>(frame->data.data()),ULWord(frame->data.size()));
                     if(audioSystem!=NTV2_AUDIOSYSTEM_INVALID) transfer.SetAudioBuffer(reinterpret_cast<ULWord*>(audio.data()),ULWord(audio.size()*4));

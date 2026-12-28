@@ -144,7 +144,7 @@ public:
         try {
             if(video->GetFlags()&bmd::bmdFrameHasNoInputSource) { std::lock_guard lock(mutex);++counters.noSignal;counters.audioPeak=-120.;return S_OK; }
             if(video->GetWidth()!=format.width||video->GetHeight()!=format.height||video->GetPixelFormat()!=bmd::bmdFormat8BitYUV) throw std::runtime_error("Unexpected capture format. Stop and select the matching session mode.");
-            auto frame=pool.acquire(format);if(!frame) { std::lock_guard lock(mutex);++counters.dropped;return S_OK; }
+            auto frame=pool.acquire(format);if(!frame) { std::lock_guard lock(mutex);++counters.inputPool;++counters.dropped;return S_OK; }
             { Access access(video,bmd::bmdBufferAccessRead);for(int y=0;y<format.height;++y) std::memcpy(frame->data.data()+size_t(y)*frame->stride,(uint8_t*)access.bytes+size_t(y)*video->GetRowBytes(),frame->stride); }
             if(audio) { void* bytes=nullptr;bcheck(audio->GetBytes(&bytes),"get audio bytes");const long count=audio->GetSampleFrameCount();if(bytes&&count>0&&count<8192) frame->audio.assign((int32_t*)bytes,(int32_t*)bytes+count*2); }
             { std::lock_guard lock(mutex);frame->sequence=counters.frames++;counters.audioFrames+=frame->audio.size()/2;counters.audioPeak=audioPeakDb(frame->audio); }
@@ -192,7 +192,7 @@ public:
     }
     bool submit(FramePtr f) override {
         bmd::IDeckLinkMutableVideoFrame* buffer=nullptr;
-        { std::lock_guard lock(mutex);if(!active||free.empty()) { ++counters.dropped;return false; }buffer=free.front();free.pop_front(); }
+        { std::lock_guard lock(mutex);if(!active||free.empty()) { ++counters.outputBusy;++counters.dropped;return false; }buffer=free.front();free.pop_front(); }
         try {
             { Access access(buffer,bmd::bmdBufferAccessWrite);for(int y=0;y<format.height;++y) std::memcpy((uint8_t*)access.bytes+size_t(y)*buffer->GetRowBytes(),f->data.data()+size_t(y)*f->stride,f->stride); }
             if(playback) {
@@ -221,7 +221,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE ScheduledFrameCompleted(bmd::IDeckLinkVideoFrame* frame,bmd::_BMDOutputFrameCompletionResult result) override {
         std::lock_guard lock(mutex);
-        if(result!=bmd::bmdOutputFrameCompleted&&result!=bmd::bmdOutputFrameFlushed) ++counters.dropped;
+        if(result!=bmd::bmdOutputFrameCompleted&&result!=bmd::bmdOutputFrameFlushed) {++counters.deckCompletion;++counters.dropped;}
         if(result!=bmd::bmdOutputFrameFlushed) ++counters.frames;
         for(auto& b:buffers) if(static_cast<bmd::IDeckLinkVideoFrame*>(b.Get())==frame) { free.push_back(b.Get());break; }return S_OK;
     }

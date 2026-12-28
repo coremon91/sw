@@ -18,7 +18,7 @@ void Engine::start(Configuration config) {
         if(config.synthetic) throw std::runtime_error("Receive-only mode cannot use synthetic inputs.");
         validateReceiveRouting(config.inputs,config.mode,config.receiveBackend);
     } else if(!config.synthetic) validateRouting(config.inputs,config.outputs,config.mode);
-    { std::lock_guard lock(mutex_); quit_=false;if(stopEvent_)ResetEvent(stopEvent_);format_=Format::of(config.mode);switcher_.reset();snapshot_={};snapshot_.starting=true;snapshot_.synthetic=config.synthetic;snapshot_.receiveOnly=config.receiveOnly;
+    { std::lock_guard lock(mutex_); quit_=false;if(stopEvent_)ResetEvent(stopEvent_);format_=Format::of(config.mode);switcher_.reset();snapshot_={};faults_.clear();snapshot_.starting=true;snapshot_.synthetic=config.synthetic;snapshot_.receiveOnly=config.receiveOnly;
       for(int i=0;i<4;++i)snapshot_.assigned[i]=config.synthetic||!config.inputs[i].id.empty();
       for(int i=0;i<2;++i)snapshot_.outputAssigned[i]=!config.synthetic&&!config.receiveOnly&&!config.outputs[i].id.empty();
       if(!config.synthetic)for(int i=0;i<4;++i)if(snapshot_.assigned[i]) {switcher_.preview(i);switcher_.cut();switcher_.preview(i);break;}
@@ -28,6 +28,9 @@ void Engine::start(Configuration config) {
 void Engine::stop() {
     { std::lock_guard lock(mutex_);quit_=true;if(stopEvent_)SetEvent(stopEvent_); }wake_.notify_all();
     if(worker_.joinable()) worker_.join();
+}
+std::deque<FaultSample> Engine::takeFaults() {
+    std::deque<FaultSample> result;std::lock_guard lock(mutex_);result.swap(faults_);return result;
 }
 Snapshot Engine::snapshot() const { std::lock_guard lock(mutex_);auto s=snapshot_;s.media=player_.status();return s; }
 void Engine::selectPreview(int i) { std::lock_guard lock(mutex_);switcher_.preview(i); }
@@ -100,6 +103,7 @@ void Engine::run(Configuration config) {
         uint64_t monitorFrames=0,previousMonitorFrames=0;double monitorRate=0;
         std::array<FramePtr,4> lastShown;std::array<uint64_t,4> skipped{};
         TimingMetric wakeTiming,renderTiming;
+        std::array<uint64_t,6> previousDrops{};
         std::array<InputSelectionMetric,4> inputSelection;
         std::array<TimingMetric,2> cgArrivalTiming;
         std::array<bool,2> cgArrivalValid{};
@@ -177,7 +181,7 @@ void Engine::run(Configuration config) {
                 if(i>=4&&outputs[i-4]) stats[i]=outputs[i-4]->stats();
                 if(!stats[i].error.empty()) throw std::runtime_error(stats[i].error);
             }
-            if(mediaEnabled) {auto m=player_.status();stats[3].frames=m.frames;stats[3].dropped=m.underruns;stats[3].audioPeak=mediaPeak;}
+            if(mediaEnabled) {auto m=player_.status();stats[3].frames=m.frames;stats[3].dropped=stats[3].mediaEmpty=m.underruns;stats[3].audioPeak=mediaPeak;}
             const auto end=std::chrono::steady_clock::now();
             std::array<uint32_t,4> audioBuffered{};uint64_t audioOverflow=0;audioUnderruns=0;
             {std::lock_guard lock(audioMutex);for(int i=0;i<4;++i) {audioBuffered[i]=uint32_t(audio[i].bufferedFrames());audioOverflow+=audio[i].overflowFrames;audioUnderruns+=audio[i].underruns;}}
@@ -186,6 +190,14 @@ void Engine::run(Configuration config) {
             if(rateSeconds>=1) {for(int i=0;i<4;++i) {rates[i]=double(stats[i].frames-previousCounts[i])/rateSeconds;previousCounts[i]=stats[i].frames;}monitorRate=double(monitorFrames-previousMonitorFrames)/rateSeconds;previousMonitorFrames=monitorFrames;rateTime=end;}
             renderTiming.observe(std::chrono::duration<double,std::milli>(end-begin).count());
             auto next=base+tickTime(tick+1);
+            const double lateMs=std::chrono::duration<double,std::milli>(end-next).count();
+            const double outputMs=std::chrono::duration<double,std::milli>(end-gpuEnd).count();
+            FaultSample event;bool fault=end>next;
+            for(int i=0;i<6;++i) {
+                const auto count=stats[i].dropped;
+                event.drops[i]=count>=previousDrops[i]?count-previousDrops[i]:count;
+                previousDrops[i]=count;fault|=event.drops[i]!=0;
+            }
             if(end>next) {
                 ++overruns;
                 // Keep the absolute 59.94 Hz clock through ordinary scheduling
@@ -193,6 +205,20 @@ void Engine::run(Configuration config) {
                 if(end-next>tickTime(4)) {base+=end-next;next=end;}
             }
             { std::unique_lock lock(mutex_);
+              const auto& stages=result.stages;
+              snapshot_.upload.observe(stages.upload);snapshot_.compose.observe(stages.compose);
+              snapshot_.download.observe(stages.download);snapshot_.monitor.observe(stages.monitor);
+              snapshot_.output.observe(outputMs);
+              if(lateMs>0)snapshot_.misses.miss(wakeTiming.lastMs,renderTiming.lastMs,
+                  std::chrono::duration<double,std::milli>(tickTime(tick+1)-tickTime(tick)).count());
+              if(fault) {
+                  event.tick=tick+1;event.wake=wakeTiming.lastMs;event.work=renderTiming.lastMs;
+                  event.late=std::max(0.,lateMs);event.stages=stages;event.output=outputMs;
+                  event.source=std::chrono::duration<double,std::milli>(gpuBegin-begin).count();
+                  event.utcMs=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                  if(faults_.size()>=256){faults_.pop_front();++snapshot_.lostEvents;}
+                  faults_.push_back(event);
+              }
               snapshot_.wakeTiming=wakeTiming;snapshot_.renderTiming=renderTiming;
               snapshot_.inputSelection=inputSelection;snapshot_.cgArrivalTiming=cgArrivalTiming;snapshot_.cgArrivalValid=cgArrivalValid;
               snapshot_.state=state;snapshot_.ticks=tick+1;snapshot_.overruns=overruns;snapshot_.audioUnderruns=audioUnderruns;

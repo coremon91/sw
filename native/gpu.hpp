@@ -2,7 +2,8 @@
 #include "core.hpp"
 namespace sw {
 struct Image { int width=0,height=0; std::vector<uint8_t> rgba; };
-struct GpuResult { std::array<FramePtr,2> output; std::array<Image,6> monitors; RenderState outputState; };
+struct GpuStages { double upload=0,compose=0,download=0,monitor=0; };
+struct GpuResult { GpuStages stages; std::array<FramePtr,2> output; std::array<Image,6> monitors; RenderState outputState; };
 class GpuCompositor {
 public:
     GpuCompositor();

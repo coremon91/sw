@@ -10,6 +10,7 @@ struct Endpoint {
     bool input=false,output=false,uhd=false,hd=false;
 };
 struct IoStats {
+    uint64_t inputPool=0,outputBusy=0,ajaQueue=0,ajaHardware=0,deckCompletion=0,mediaEmpty=0;
     uint64_t frames=0,dropped=0; std::string error;
     uint64_t noSignal=0,audioFrames=0,timingRecoveries=0,audioPartialWrites=0;
     uint32_t bufferedAudioFrames=0;

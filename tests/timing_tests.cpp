@@ -13,6 +13,9 @@ int main(){try{
     m.observe({},now,true);f->sequence=100;m.observe(f,now,true);
     check(m.skipped==2,"Reconnect treated as lost frames");
     f->persistent=true;m.observe(f,now,true);check(!m.valid&&m.samples==5,"Persistent frame counted");
+    sw::DeadlineCounts d;
+    d.miss(5,13,16.68);d.miss(.2,20,16.68);d.miss(17,22,16.68);
+    check(d.startLate==1&&d.workLong==1&&d.both==1,"Miss attribution overlaps");
     sw::TimingMetric t;t.observe(-1);t.observe(0.5);t.observe(2);
     check(t.samples==3&&t.totalMs==2.5&&t.maxMs==2&&t.over1Ms==1,"Timing aggregate");
     std::cout<<"Timing metrics passed\n";return 0;

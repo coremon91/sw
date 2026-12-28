@@ -11,6 +11,15 @@ struct TimingMetric {
         ++samples;if(lastMs>1.)++over1Ms;
     }
 };
+struct DeadlineCounts {
+    uint64_t startLate=0,workLong=0,both=0;
+    // Called only for missed deadlines. A short job missed because it started late.
+    void miss(double wakeMs,double workMs,double budgetMs) {
+        if(workMs<=budgetMs)++startLate;
+        else if(wakeMs>=budgetMs)++both;
+        else ++workLong;
+    }
+};
 struct InputSelectionMetric {
     uint64_t sequence=0,samples=0,repeats=0,skipped=0,resets=0;
     double ageMs=0;
