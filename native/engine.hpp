@@ -23,11 +23,13 @@ struct FaultSample {
     double wake=0,work=0,late=0,source=0,output=0;
     GpuStages stages;
     std::array<uint64_t,6> drops{};
+    std::array<AjaDropContext,6> ajaHardware{},ajaQueue{};
     int64_t utcMs=0;
 };
 struct Snapshot {
     DeadlineCounts misses;
     TimingMetric upload,compose,download,monitor,output;
+    TimingMetric cudaCopy,cudaWait,cudaMap,cudaUnmap;
     uint64_t lostEvents=0;
     MediaStatus media;
     bool running=false, starting=false, synthetic=true;

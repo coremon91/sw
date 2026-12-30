@@ -1,5 +1,6 @@
 #pragma once
 #include "core.hpp"
+#include "cuda_upload_timing.hpp"
 #include <d3d11.h>
 #include <memory>
 #include <string>
@@ -15,7 +16,7 @@ public:
     ~CudaTransfer();
     bool initialize(ID3D11Device*,std::string& reason);
     void registerTexture(ID3D11Texture2D*);
-    void upload(const std::vector<CudaCopy>&);
+    CudaUploadTiming upload(const std::vector<CudaCopy>&);
     void download(const std::vector<CudaCopy>&);
     void wait();
 private:

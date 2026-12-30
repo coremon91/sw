@@ -103,7 +103,7 @@ void Engine::run(Configuration config) {
         uint64_t monitorFrames=0,previousMonitorFrames=0;double monitorRate=0;
         std::array<FramePtr,4> lastShown;std::array<uint64_t,4> skipped{};
         TimingMetric wakeTiming,renderTiming;
-        std::array<uint64_t,6> previousDrops{};
+        std::array<uint64_t,6> previousDrops{},previousAjaHardware{},previousAjaQueue{};
         std::array<InputSelectionMetric,4> inputSelection;
         std::array<TimingMetric,2> cgArrivalTiming;
         std::array<bool,2> cgArrivalValid{};
@@ -196,6 +196,10 @@ void Engine::run(Configuration config) {
             for(int i=0;i<6;++i) {
                 const auto count=stats[i].dropped;
                 event.drops[i]=count>=previousDrops[i]?count-previousDrops[i]:count;
+                if(stats[i].ajaHardware!=previousAjaHardware[i])event.ajaHardware[i]=stats[i].ajaLastHardware;
+                if(stats[i].ajaQueue!=previousAjaQueue[i])event.ajaQueue[i]=stats[i].ajaLastQueue;
+                previousAjaHardware[i]=stats[i].ajaHardware;
+                previousAjaQueue[i]=stats[i].ajaQueue;
                 previousDrops[i]=count;fault|=event.drops[i]!=0;
             }
             if(end>next) {
@@ -207,6 +211,12 @@ void Engine::run(Configuration config) {
             { std::unique_lock lock(mutex_);
               const auto& stages=result.stages;
               snapshot_.upload.observe(stages.upload);snapshot_.compose.observe(stages.compose);
+              if(stages.cudaUpload.frames) {
+                  snapshot_.cudaCopy.observe(stages.cudaUpload.copyMs);
+                  snapshot_.cudaWait.observe(stages.cudaUpload.waitMs);
+                  snapshot_.cudaMap.observe(stages.cudaUpload.mapMs);
+                  snapshot_.cudaUnmap.observe(stages.cudaUpload.unmapMs);
+              }
               snapshot_.download.observe(stages.download);snapshot_.monitor.observe(stages.monitor);
               snapshot_.output.observe(outputMs);
               if(lateMs>0)snapshot_.misses.miss(wakeTiming.lastMs,renderTiming.lastMs,

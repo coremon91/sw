@@ -9,7 +9,17 @@ struct Endpoint {
     int device=0, channel=0;
     bool input=false,output=false,uhd=false,hd=false;
 };
+struct AjaDropContext {
+    uint64_t tickMs=0, sequence=0;
+    unsigned cardLevel=0, softwareLevel=0;
+    bool running=false;
+    double sinceDmaMs=0, lastDmaMs=0;
+};
 struct IoStats {
+    AjaDropContext ajaLastHardware, ajaLastQueue;
+    unsigned ajaCardLevel=0;
+    double ajaLastDmaMs=0;
+    uint64_t ajaLastDmaTickMs=0;
     uint64_t inputPool=0,outputBusy=0,ajaQueue=0,ajaHardware=0,deckCompletion=0,mediaEmpty=0;
     uint64_t frames=0,dropped=0; std::string error;
     uint64_t noSignal=0,audioFrames=0,timingRecoveries=0,audioPartialWrites=0;

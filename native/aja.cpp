@@ -181,7 +181,12 @@ public:
     bool submit(FramePtr frame) {
         std::lock_guard lock(mutex);
         if(!running) return false;
-        if(queue.size()>=2) { ++counters.ajaQueue;++counters.dropped;return false; }
+        if(queue.size()>=2) {
+            const auto now=GetTickCount64();
+            counters.ajaLastQueue={now, frame->sequence,counters.ajaCardLevel,unsigned(queue.size()),true,
+                counters.ajaLastDmaTickMs?double(now-counters.ajaLastDmaTickMs):0.,counters.ajaLastDmaMs};
+            ++counters.ajaQueue;++counters.dropped;return false;
+        }
         queue.push_back(std::move(frame));return true;
     }
     void run() noexcept {
@@ -192,9 +197,14 @@ public:
                 AUTOCIRCULATE_STATUS status;
                 { std::lock_guard lock(board->mutex);ajaCheck(board->card.AutoCirculateGetStatus(channel,status),"read AutoCirculate status"); }
                 const uint64_t hardwareDrops=status.GetDroppedFrameCount();
-                { std::lock_guard lock(mutex);if(hardwareDrops>=lastHardwareDrops) {
+                { std::lock_guard lock(mutex);
+                  counters.ajaCardLevel=status.GetBufferLevel();
+                  if(hardwareDrops>lastHardwareDrops) {
                     const auto delta=hardwareDrops-lastHardwareDrops;
                     counters.ajaHardware+=delta;counters.dropped+=delta;
+                    const auto now=GetTickCount64();
+                    counters.ajaLastHardware={now,status.GetProcessedFrameCount(),status.GetBufferLevel(),unsigned(queue.size()),status.IsRunning(),
+                        counters.ajaLastDmaTickMs?double(now-counters.ajaLastDmaTickMs):0.,counters.ajaLastDmaMs};
                 } }lastHardwareDrops=hardwareDrops;
                 if(capture) {
                     if(!status.HasAvailableInputFrame()) { std::this_thread::sleep_for(std::chrono::milliseconds(2));continue; }
@@ -234,7 +244,10 @@ public:
                         transfer.SetAudioBuffer(reinterpret_cast<ULWord*>(audio.data()),ULWord(samples*audioChannels*4));
                     }
                     { std::lock_guard lock(board->mutex);
+                      const auto begin=std::chrono::steady_clock::now();
                       ajaCheck(board->card.AutoCirculateTransfer(channel,transfer),"output DMA");
+                      const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+                      {std::lock_guard statsLock(mutex);counters.ajaLastDmaMs=ms;counters.ajaLastDmaTickMs=GetTickCount64();}
                       if(++count==3) ajaCheck(board->card.AutoCirculateStart(channel),"start pre-rolled output"); }
                     std::lock_guard lock(mutex);++counters.frames;
                 }

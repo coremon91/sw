@@ -253,7 +253,7 @@ GpuResult GpuCompositor::render(const std::array<FramePtr,4>& frames,const Rende
         }
         g.held[i]=frames[i];
     }
-    if(g.cuda) {g.context->Flush();g.cuda->upload(uploads);}
+    if(g.cuda) {g.context->Flush();result.stages.cudaUpload=g.cuda->upload(uploads);}
     result.stages.upload=lap();
     for(int i=0;i<4;++i) {
         const auto& f=g.held[i];

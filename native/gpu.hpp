@@ -1,8 +1,9 @@
 #pragma once
 #include "core.hpp"
+#include "cuda_upload_timing.hpp"
 namespace sw {
 struct Image { int width=0,height=0; std::vector<uint8_t> rgba; };
-struct GpuStages { double upload=0,compose=0,download=0,monitor=0; };
+struct GpuStages { double upload=0,compose=0,download=0,monitor=0; CudaUploadTiming cudaUpload; };
 struct GpuResult { GpuStages stages; std::array<FramePtr,2> output; std::array<Image,6> monitors; RenderState outputState; };
 class GpuCompositor {
 public:

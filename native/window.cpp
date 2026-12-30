@@ -50,7 +50,7 @@ void Monitor::paintEvent(QPaintEvent*) {
     p.setFont(QFont("Segoe UI",9,QFont::DemiBold));p.drawText(12,21,title_);p.drawText(QRect(65,3,width()-76,26),Qt::AlignRight|Qt::AlignVCenter,status_);
 }
 Window::Window(int receiver) {
-    setWindowTitle("SW 0.8.1 CUDA / CG / Free Routing — Software Video Switcher");resize(1480,940);
+    setWindowTitle("SW 0.8.2 CUDA / CG / Free Routing — Software Video Switcher");resize(1480,940);
     setStyleSheet(R"(QMainWindow,QWidget{background:#111820;color:#dce3ec;font-family:'Segoe UI';font-size:12px;}QGroupBox{border:1px solid #303e4e;border-radius:6px;margin-top:18px;padding:10px;}QGroupBox::title{subcontrol-origin:margin;left:10px;color:#8fa3b9;}QPushButton{background:#263444;border:1px solid #3d5064;padding:9px 14px;border-radius:4px;font-weight:600;}QPushButton:hover{background:#354960;}QPushButton:disabled{color:#627084;background:#1a242f;}QComboBox,QSpinBox,QDoubleSpinBox{background:#1b2835;border:1px solid #3d5064;border-radius:3px;padding:5px;}QLabel#headline{font-size:23px;font-weight:700;}QCheckBox{spacing:8px;}QScrollArea{border:0;}QTabWidget::pane{border:1px solid #303e4e;}QTabBar::tab{background:#18232e;color:#8fa3b9;padding:8px 16px;border:1px solid #303e4e;}QTabBar::tab:selected{background:#263444;color:#dce3ec;border-top:2px solid #4ed2a0;})");
     tabs_=new QTabWidget;setCentralWidget(tabs_);
     auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);tabs_->addTab(scroll,"스위처");
@@ -61,7 +61,7 @@ Window::Window(int receiver) {
     connect(playerMode_,qOverload<int>(&QComboBox::currentIndexChanged),playerStack,&QStackedWidget::setCurrentIndex);
     auto* root=new QWidget;scroll->setWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(16,10,16,10);layout->setSpacing(8);
     auto* header=new QHBoxLayout;auto* title=new QLabel("SW   /   VIDEO SWITCHER");title->setObjectName("headline");header->addWidget(title);sessionBadge_=new QLabel("● 정지");sessionBadge_->setMinimumWidth(100);sessionBadge_->setAlignment(Qt::AlignCenter);header->addWidget(sessionBadge_);header->addStretch();
-    auto* version=new QLabel("개발 버전 0.8.1 · D3D11 / CUDA");version->setStyleSheet("color:#8fa3b9;font-size:11px;");
+    auto* version=new QLabel("개발 버전 0.8.2 · D3D11 / CUDA");version->setStyleSheet("color:#8fa3b9;font-size:11px;");
     version->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);header->addWidget(version,1);
     headerStart_=new QPushButton("▶ 세션 시작");headerStop_=new QPushButton("■ 정지");header->addWidget(headerStart_);header->addWidget(headerStop_);
     auto* playerLink=new QPushButton("플레이어");header->addWidget(playerLink);
@@ -418,6 +418,10 @@ void Window::update() {
     detail+=QString("\n최근 주기 (ms) — 시작 지연 %1 / 처리 %2 / 합성 명령 %3 / 업로드 %4 / 출력 전송·대기 %5 / 미리보기 %6")
         .arg(s.wakeTiming.lastMs,0,'f',2).arg(s.renderMs,0,'f',2).arg(s.compose.lastMs,0,'f',2)
         .arg(s.upload.lastMs,0,'f',2).arg(s.download.lastMs,0,'f',2).arg(s.monitor.lastMs,0,'f',2);
+    if(s.cudaCopy.samples)
+        detail+=QString("\n최근 CUDA 업로드(ms) — GPU 복사 %1 / 완료 대기 %2 / 매핑 %3 / 매핑 해제 %4")
+            .arg(s.cudaCopy.lastMs,0,'f',2).arg(s.cudaWait.lastMs,0,'f',2)
+            .arg(s.cudaMap.lastMs,0,'f',2).arg(s.cudaUnmap.lastMs,0,'f',2);
     for(int i=0;i<6;++i) {
         const auto& io=s.io[i];
         const auto count=io.dropped-baselineDrops_[i];
@@ -438,7 +442,7 @@ void Window::update() {
         for(int i=0;i<6;++i){const auto& io=s.io[i];ports.append(QJsonObject{{"slot",i},{"endpoint",ports_[i]->currentData().toString()},{"frames",double(io.frames)},{"dropped",double(io.dropped)},
             {"inputPool",double(io.inputPool)},{"outputBusy",double(io.outputBusy)},{"ajaQueue",double(io.ajaQueue)},{"ajaHardware",double(io.ajaHardware)},{"deckCompletion",double(io.deckCompletion)},{"mediaEmpty",double(io.mediaEmpty)},{"noSignal",double(io.noSignal)},{"audioFrames",double(io.audioFrames)},{"audioPeakDb",io.audioPeak},{"bufferedAudioFrames",int(io.bufferedAudioFrames)},{"timingRecoveries",double(io.timingRecoveries)},{"partialAudioWrites",double(io.audioPartialWrites)}});}
         QJsonObject report{{"time",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"running",s.running},{"receiveOnly",s.receiveOnly},{"muted",s.muted},{"pgmInput",s.state.program.background+1},{"pvwInput",s.state.preview.background+1},{"overruns",double(s.overruns)},{"audioUnderruns",double(s.audioUnderruns)},{"audioOverflowFrames",double(s.audioOverflowFrames)},{"renderMs",s.renderMs},{"ticks",double(s.ticks)},{"ports",ports},{"error",QString::fromStdString(s.error)}};
-        report.insert("version","0.8.1");report.insert("gpuPath",QString::fromStdString(s.adapter));
+        report.insert("version","0.8.2");report.insert("gpuPath",QString::fromStdString(s.adapter));
         report.insert("starting",s.starting);report.insert("mode",mode_->currentIndex()==1?"2160p59.94":"1080i29.97");
         report.insert("sourceMode",sourceMode_->currentIndex());report.insert("monitorInterval",monitorRate_->currentData().toInt());
         QJsonArray inputStatus;for(int i=0;i<4;++i)inputStatus.append(QJsonObject{{"input",i+1},{"signal",s.signal[i]},{"fps",s.inputFps[i]},{"audioBufferedFrames",int(s.audioBuffered[i])}});report.insert("inputs",inputStatus);
@@ -448,14 +452,31 @@ void Window::update() {
         report.insert("wakeTiming",timingJson(s.wakeTiming));report.insert("renderTiming",timingJson(s.renderTiming));
         report.insert("deadlineCauses",QJsonObject{{"startLate",double(s.misses.startLate)},{"workLong",double(s.misses.workLong)},{"both",double(s.misses.both)}});
         report.insert("gpuStages",QJsonObject{{"upload",timingJson(s.upload)},{"composeSubmit",timingJson(s.compose)},{"outputTransfer",timingJson(s.download)},{"monitor",timingJson(s.monitor)},{"outputWork",timingJson(s.output)}});
+        report.insert("cudaUpload",QJsonObject{{"copy",timingJson(s.cudaCopy)},{"wait",timingJson(s.cudaWait)},
+            {"map",timingJson(s.cudaMap)},{"unmap",timingJson(s.cudaUnmap)}});
+        auto ajaContext=[](const AjaDropContext& c) {
+            return QJsonObject{{"observedUptimeMs",double(c.tickMs)},{"sequence",double(c.sequence)},
+                {"cardLevel",int(c.cardLevel)},{"softwareLevel",int(c.softwareLevel)},{"running",c.running},
+                {"sinceDmaMs",c.sinceDmaMs},{"lastDmaMs",c.lastDmaMs}};
+        };
         QJsonArray events;
         for(const auto& event:engine_.takeFaults()) {
             QJsonArray dropDelta;
             for(auto value:event.drops)dropDelta.append(double(value));
+            QJsonArray aja;
+            for(int i=0;i<6;++i) {
+                QJsonObject item{{"slot",i}};
+                if(event.ajaHardware[i].tickMs)item.insert("hardware",ajaContext(event.ajaHardware[i]));
+                if(event.ajaQueue[i].tickMs)item.insert("queue",ajaContext(event.ajaQueue[i]));
+                if(item.size()>1)aja.append(item);
+            }
+            const auto& up=event.stages.cudaUpload;
             events.append(QJsonObject{{"utcMs",double(event.utcMs)},{"tick",double(event.tick)},{"wakeMs",event.wake},
                 {"workMs",event.work},{"lateMs",event.late},{"sourceMs",event.source},{"outputMs",event.output},
                 {"uploadMs",event.stages.upload},{"composeSubmitMs",event.stages.compose},{"outputTransferMs",event.stages.download},
-                {"monitorMs",event.stages.monitor},{"drops",dropDelta}});
+                {"monitorMs",event.stages.monitor},{"drops",dropDelta},{"aja",aja},
+                {"cudaCopyMs",up.copyMs},{"cudaWaitMs",up.waitMs},{"cudaMapMs",up.mapMs},{"cudaUnmapMs",up.unmapMs},
+                {"cudaFrames",int(up.frames)},{"cudaBytes",double(up.bytes)}});
         }
         report.insert("faultEvents",events);report.insert("lostFaultEvents",double(s.lostEvents));
         report.insert("windowActive",isActiveWindow());report.insert("windowMinimized",isMinimized());
